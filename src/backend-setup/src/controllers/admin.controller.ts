@@ -1,4 +1,6 @@
 import { Response } from 'express';
+import path from 'path';
+import fs from 'fs';
 import { query, run } from '../database/connection';
 import { AuthRequest } from '../middleware/auth.middleware';
 import bcrypt from 'bcryptjs';
@@ -198,7 +200,9 @@ export const updateStudent = async (req: AuthRequest, res: Response) => {
     }
     if (updateData.student_type !== undefined) {
       updateFields.push('student_type = ?');
-      values.push(updateData.student_type);
+      // Normalize student type for backend constraint
+      const normalized = updateData.student_type?.charAt(0).toUpperCase() + updateData.student_type?.slice(1).toLowerCase();
+      values.push(normalized);
     }
     if (updateData.course !== undefined) {
       updateFields.push('course = ?');
@@ -565,5 +569,31 @@ export const getEnrollmentDocuments = async (req: AuthRequest, res: Response) =>
       success: false,
       message: 'Server error'
     });
+  }
+};
+
+export const downloadEnrollmentDocument = async (req: AuthRequest, res: Response) => {
+  try {
+    const { docId } = req.params;
+
+    // Get document by ID
+    const docs = await query('SELECT * FROM documents WHERE id = ?', [docId]);
+    
+    if (docs.length === 0) {
+      return res.status(404).send('Document not found');
+    }
+
+    const document = docs[0];
+    const fileName = path.basename(document.file_path);
+    const filePath = path.join(__dirname, '../../uploads/documents', fileName);
+
+    if (!fs.existsSync(filePath)) {
+      return res.status(404).send('File not found on server');
+    }
+
+    res.download(filePath, fileName);
+  } catch (error) {
+    console.error('Download document error:', error);
+    res.status(500).send('Server error');
   }
 };

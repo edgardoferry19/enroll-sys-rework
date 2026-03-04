@@ -4,11 +4,13 @@ class EnrollmentService {
   /**
    * Create new enrollment
    */
-  async createEnrollment(schoolYear: string, semester: string): Promise<any> {
+  async createEnrollment(schoolYear: string, semester: string, scholarshipType?: string, scholarshipLetterPath?: string): Promise<any> {
     try {
       const response = await api.post('/enrollments', {
         school_year: schoolYear,
         semester: semester,
+        scholarship_type: scholarshipType,
+        scholarship_letter_path: scholarshipLetterPath
       });
       return response.data;
     } catch (error) {

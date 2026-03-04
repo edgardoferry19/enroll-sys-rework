@@ -10,7 +10,8 @@ import {
   removeSubjectFromCurriculum,
   getDeanDashboardStats
 } from '../controllers/dean.controller';
-import { approveSubjectSelection } from '../controllers/enrollment.controller';
+import { approveSubjectSelection, rejectEnrollmentByDean } from '../controllers/enrollment.controller';
+import { getEnrollmentForAssessment } from '../controllers/registrar.controller';
 import { authenticate, authorize } from '../middleware/auth.middleware';
 
 const router = express.Router();
@@ -18,8 +19,10 @@ const router = express.Router();
 // Dashboard
 router.get('/dashboard/stats', authenticate, authorize('dean', 'superadmin'), getDeanDashboardStats);
 
-// Enrollment Subject Approval
+// Enrollment Approval
+router.get('/enrollments/:id/details', authenticate, authorize('dean', 'superadmin'), getEnrollmentForAssessment);
 router.put('/enrollments/:id/approve-subjects', authenticate, authorize('dean', 'superadmin'), approveSubjectSelection);
+router.put('/enrollments/:id/reject', authenticate, authorize('dean', 'superadmin'), rejectEnrollmentByDean);
 
 // Programs
 router.get('/programs', authenticate, authorize('dean', 'superadmin'), getAllPrograms);

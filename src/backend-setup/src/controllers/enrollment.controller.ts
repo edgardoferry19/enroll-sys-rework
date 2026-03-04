@@ -17,7 +17,7 @@ const resolveStudentId = async (userId?: number) => {
 export const createEnrollment = async (req: AuthRequest, res: Response) => {
   try {
     const userId = req.user?.id;
-    const { school_year, semester } = req.body;
+    const { school_year, semester, scholarship_type, scholarship_letter_path } = req.body;
 
     // Validate input
     if (!school_year || !semester) {
@@ -48,9 +48,9 @@ export const createEnrollment = async (req: AuthRequest, res: Response) => {
 
     // Create enrollment with status "Pending Assessment" when documents are submitted
     const result = await run(
-      `INSERT INTO enrollments (student_id, school_year, semester, status) 
-       VALUES (?, ?, ?, 'Pending Assessment')`,
-      [studentId, school_year, semester]
+      `INSERT INTO enrollments (student_id, school_year, semester, status, scholarship_type, scholarship_letter_path) 
+       VALUES (?, ?, ?, 'Pending Assessment', ?, ?)`,
+      [studentId, school_year, semester, scholarship_type || 'None', scholarship_letter_path || null]
     );
 
     res.status(201).json({
@@ -209,8 +209,9 @@ export const addSubjectToEnrollment = async (req: AuthRequest, res: Response) =>
       });
     }
 
-    // Only allow adding subjects in "For Subject Selection" status
-    if (enrollments[0].status !== 'For Subject Selection') {
+    // Registrar can add subjects regardless of status; students are restricted to "For Subject Selection"
+    const isRegistrar = req.user?.role === 'registrar';
+    if (!isRegistrar && enrollments[0].status !== 'For Subject Selection') {
       return res.status(400).json({
         success: false,
         message: 'Cannot add subjects. Enrollment must be in "For Subject Selection" status.'
@@ -331,8 +332,9 @@ export const removeSubjectFromEnrollment = async (req: AuthRequest, res: Respons
       });
     }
 
-    // Only allow removing subjects in "For Subject Selection" status
-    if (enrollments[0].status !== 'For Subject Selection') {
+    // Registrar can remove subjects regardless of status; students are restricted to "For Subject Selection"
+    const isRegistrar = req.user?.role === 'registrar';
+    if (!isRegistrar && enrollments[0].status !== 'For Subject Selection') {
       return res.status(400).json({
         success: false,
         message: 'Cannot remove subjects. Enrollment must be in "For Subject Selection" status.'
@@ -445,7 +447,7 @@ export const submitForAssessment = async (req: AuthRequest, res: Response) => {
 export const assessEnrollment = async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
-    const { tuition, registration, library, lab, id_fee, others, remarks } = req.body;
+    const { tuition, registration, library, lab, id_fee, others, remarks, scholarship_coverage } = req.body;
     const userId = req.user?.id;
 
     // Check if enrollment exists and is in correct status
@@ -489,7 +491,7 @@ export const assessEnrollment = async (req: AuthRequest, res: Response) => {
     // Update enrollment with assessment and persist breakdown fees
     await run(
       `UPDATE enrollments SET 
-        status = 'For Admin Approval',
+        status = 'For Registrar Assessment',
         total_amount = ?,
         tuition = ?,
         registration = ?,
@@ -500,9 +502,10 @@ export const assessEnrollment = async (req: AuthRequest, res: Response) => {
         assessed_by = ?,
         assessed_at = datetime('now'),
         remarks = ?,
+        scholarship_coverage = ?,
         updated_at = datetime('now')
        WHERE id = ?`,
-      [totalAmount, tuition || 0, registration || 0, library || 0, lab || 0, id_fee || 0, others || 0, userId, remarks || null, id]
+      [totalAmount, tuition || 0, registration || 0, library || 0, lab || 0, id_fee || 0, others || 0, userId, remarks || null, scholarship_coverage || null, id]
     );
 
     // Log activity
@@ -674,55 +677,79 @@ export const submitSubjects = async (req: AuthRequest, res: Response) => {
 export const approveSubjectSelection = async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
-    const { remarks } = req.body;
+    const { remarks, tuition, registration, library, lab, id_fee, others } = req.body;
     const userId = req.user?.id;
 
-    // Check if enrollment exists and is in correct status
-    const enrollments = await query(
-      'SELECT * FROM enrollments WHERE id = ?',
-      [id]
-    );
+    const enrollments = await query('SELECT * FROM enrollments WHERE id = ?', [id]);
 
     if (enrollments.length === 0) {
-      return res.status(404).json({
-        success: false,
-        message: 'Enrollment not found'
-      });
+      return res.status(404).json({ success: false, message: 'Enrollment not found' });
     }
 
     if (enrollments[0].status !== 'For Dean Approval') {
-      return res.status(400).json({
-        success: false,
-        message: 'Enrollment is not in For Dean Approval status'
-      });
+      return res.status(400).json({ success: false, message: 'Enrollment is not in For Dean Approval status' });
     }
 
-    // Update enrollment status
+    // Build update — only overwrite fees if dean explicitly provided them
+    const hasFees = tuition !== undefined || registration !== undefined;
+    let updateQuery: string;
+    let updateParams: any[];
+
+    if (hasFees) {
+      const t = tuition ?? enrollments[0].tuition ?? 0;
+      const r = registration ?? enrollments[0].registration ?? 0;
+      const l = library ?? enrollments[0].library ?? 0;
+      const lb = lab ?? enrollments[0].lab ?? 0;
+      const i = id_fee ?? enrollments[0].id_fee ?? 0;
+      const o = others ?? enrollments[0].others ?? 0;
+      const total = t + r + l + lb + i + o;
+      updateQuery = `UPDATE enrollments SET status = 'For Payment', tuition = ?, registration = ?, library = ?, lab = ?, id_fee = ?, others = ?, total_amount = ?, remarks = ?, updated_at = datetime('now') WHERE id = ?`;
+      updateParams = [t, r, l, lb, i, o, total, remarks || null, id];
+    } else {
+      updateQuery = `UPDATE enrollments SET status = 'For Payment', remarks = ?, updated_at = datetime('now') WHERE id = ?`;
+      updateParams = [remarks || null, id];
+    }
+
+    await run(updateQuery, updateParams);
+
     await run(
-      `UPDATE enrollments SET 
-        status = 'For Payment',
-        remarks = ?,
-        updated_at = datetime('now')
-       WHERE id = ?`,
+      'INSERT INTO activity_logs (user_id, action, entity_type, entity_id, description) VALUES (?, ?, ?, ?, ?)',
+      [userId, 'DEAN_APPROVE_ENROLLMENT', 'enrollment', id, 'Dean approved enrollment. Forwarded to student for payment.']
+    );
+
+    res.json({ success: true, message: 'Enrollment approved. Student can now proceed to payment.' });
+  } catch (error) {
+    console.error('Approve subject selection error:', error);
+    res.status(500).json({ success: false, message: 'Server error' });
+  }
+};
+
+export const rejectEnrollmentByDean = async (req: AuthRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    const { remarks } = req.body;
+    const userId = req.user?.id;
+
+    const enrollments = await query('SELECT * FROM enrollments WHERE id = ?', [id]);
+    if (enrollments.length === 0) return res.status(404).json({ success: false, message: 'Enrollment not found' });
+    if (enrollments[0].status !== 'For Dean Approval') {
+      return res.status(400).json({ success: false, message: 'Enrollment is not in For Dean Approval status' });
+    }
+
+    await run(
+      `UPDATE enrollments SET status = 'Pending Assessment', remarks = ?, updated_at = datetime('now') WHERE id = ?`,
       [remarks || null, id]
     );
 
-    // Log activity
     await run(
       'INSERT INTO activity_logs (user_id, action, entity_type, entity_id, description) VALUES (?, ?, ?, ?, ?)',
-      [userId, 'APPROVE_SUBJECT_SELECTION', 'enrollment', id, 'Subject selection approved']
+      [userId, 'DEAN_REJECT_ENROLLMENT', 'enrollment', id, `Dean returned enrollment to registrar: ${remarks || 'No reason given'}`]
     );
 
-    res.json({
-      success: true,
-      message: 'Subject selection approved. Student can now proceed to payment.'
-    });
+    res.json({ success: true, message: 'Enrollment returned to registrar for re-assessment.' });
   } catch (error) {
-    console.error('Approve subject selection error:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Server error'
-    });
+    console.error('Reject enrollment by dean error:', error);
+    res.status(500).json({ success: false, message: 'Server error' });
   }
 };
 

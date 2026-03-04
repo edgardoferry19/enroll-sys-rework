@@ -1,4 +1,6 @@
 import { Response } from 'express';
+import path from 'path';
+import fs from 'fs';
 import { query, run } from '../database/connection';
 import { AuthRequest } from '../middleware/auth.middleware';
 
@@ -483,5 +485,21 @@ export const getEnrollmentReport = async (req: AuthRequest, res: Response) => {
   } catch (error) {
     console.error('Get enrollment report error:', error);
     res.status(500).json({ success: false, message: 'Server error' });
+  }
+};
+
+export const downloadScholarshipLetter = async (req: AuthRequest, res: Response) => {
+  try {
+    const { filename } = req.params;
+    const filePath = path.join(__dirname, '../../uploads/scholarships', filename);
+
+    if (!fs.existsSync(filePath)) {
+      return res.status(404).send('File not found');
+    }
+
+    res.download(filePath, (filename));
+  } catch (error) {
+    console.error('Download scholarship letter error:', error);
+    res.status(500).send('Server error');
   }
 };

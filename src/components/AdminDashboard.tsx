@@ -60,7 +60,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from './ui/alert-dialog';
-import RegistrarScholarshipReview from './RegistrarScholarshipReview';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 import { Label } from './ui/label';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from './ui/select';
@@ -207,6 +206,11 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
   const [templateUploading, setTemplateUploading] = useState<boolean>(false);
   const [recentEnrollments, setRecentEnrollments] = useState<any[]>([]);
   const [pendingEnrollments, setPendingEnrollments] = useState<any[]>([]);
+  const [adminEnrollOpen, setAdminEnrollOpen] = useState(false);
+  const [selectedAdminEnroll, setSelectedAdminEnroll] = useState<any>(null);
+  const [adminEnrollDetails, setAdminEnrollDetails] = useState<any>(null);
+  const [adminEnrollDocuments, setAdminEnrollDocuments] = useState<any[]>([]);
+  const [adminEnrollLoading, setAdminEnrollLoading] = useState(false);
   const [transactions, setTransactions] = useState<any[]>([]);
   const [students, setStudents] = useState<any[]>([]);
   const [teachers, setTeachers] = useState<any[]>([]);
@@ -341,9 +345,9 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
         }
       }
 
-      // Fetch pending enrollments
+      // Fetch enrollments
       if (activeSection === 'Dashboard' || activeSection === 'Enrollment Request') {
-        const pendingData = await adminService.getAllEnrollments({ status: 'For Admin Approval' });
+        const pendingData = await adminService.getAllEnrollments();
         const pending = pendingData.data?.map((e: any) => ({
           id: `#E-${e.id}`,
           enrollmentId: e.id,
@@ -508,6 +512,33 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
     } finally {
       setLoading(false);
     }
+  };
+
+  const openAdminEnrollView = async (enr: any) => {
+    setSelectedAdminEnroll(enr);
+    setAdminEnrollDetails(null);
+    setAdminEnrollDocuments([]);
+    setAdminEnrollOpen(true);
+    setAdminEnrollLoading(true);
+    try {
+      const [detailsResp, docsResp] = await Promise.all([
+        enrollmentService.getEnrollmentDetails(enr.enrollmentId),
+        adminService.getEnrollmentDocuments(enr.enrollmentId)
+      ]);
+      const details = detailsResp?.data || {};
+      setAdminEnrollDetails(details);
+      if (docsResp.success) setAdminEnrollDocuments(docsResp.data || []);
+    } catch (err: any) {
+      console.error('Failed to load enrollment view:', err);
+    } finally {
+      setAdminEnrollLoading(false);
+    }
+  };
+
+  const handleAdminDownloadDocument = (docId: number) => {
+    const token = localStorage.getItem('auth_token');
+    const baseUrl = (import.meta as any).env?.VITE_API_BASE_URL || 'http://localhost:5000';
+    window.open(`${baseUrl}/api/admin/documents/${docId}/download?token=${token}`, '_blank');
   };
 
   const handlePreviewTransaction = (transaction: any) => {
@@ -1265,49 +1296,222 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
     </>
   );
 
+  const getEnrollStatusColor = (status: string) => {
+    switch (status) {
+      case 'Pending Assessment': return 'bg-orange-100 text-orange-700';
+      case 'For Registrar Assessment': return 'bg-yellow-100 text-yellow-700';
+      case 'For Dean Approval': return 'bg-blue-100 text-blue-700';
+      case 'For Payment': return 'bg-indigo-100 text-indigo-700';
+      case 'Payment Verification': return 'bg-purple-100 text-purple-700';
+      case 'Enrolled': return 'bg-green-100 text-green-700';
+      default: return 'bg-slate-100 text-slate-700';
+    }
+  };
+
   const renderEnrollmentRequestsContent = () => (
     <div>
       <Card className="border-0 shadow-lg">
         <div className="p-6">
-          <p className="text-slate-600 mb-6">Manage and review all enrollment requests from students.</p>
+          <p className="text-slate-600 mb-6">View all student enrollments and their current status in the enrollment pipeline.</p>
           {loading ? (
             <div className="flex items-center justify-center py-12">
               <Loader2 className="h-8 w-8 animate-spin text-slate-400" />
             </div>
           ) : pendingEnrollments.length === 0 ? (
-            <p className="text-sm text-slate-500 text-center py-12">No pending enrollment requests</p>
+            <p className="text-sm text-slate-500 text-center py-12">No enrollments found</p>
           ) : (
             <div className="space-y-3">
-              {pendingEnrollments.map((pending, index) => (
-              <div key={index} className="flex items-center justify-between p-4 border rounded-lg hover:bg-slate-50">
-                <div className="flex-1">
-                  <div className="flex items-center gap-2 mb-1">
-                    <h4 className="text-slate-900">{pending.student}</h4>
-                    {!pending.hasDocuments && (
-                      <Badge variant="outline" className="text-orange-600 border-orange-300">
-                        Incomplete Docs
-                      </Badge>
-                    )}
+              {pendingEnrollments.map((enr, index) => (
+                <div key={index} className="flex items-center justify-between p-4 border rounded-lg hover:bg-slate-50">
+                  <div className="flex-1">
+                    <div className="flex items-center gap-2 mb-1">
+                      <h4 className="text-slate-900">{enr.student}</h4>
+                      <Badge className={`border-0 text-xs ${getEnrollStatusColor(enr.status)}`}>{enr.status || 'Unknown'}</Badge>
+                    </div>
+                    <p className="text-sm text-slate-500">{enr.id} • {enr.course} • {enr.type} • {enr.date}</p>
                   </div>
-                  <p className="text-sm text-slate-500">{pending.id} • {pending.course} • {pending.type} • {pending.date}</p>
-                </div>
-                <div className="flex gap-2">
-                  <Button 
-                    size="sm" 
-                    variant="outline"
-                    onClick={() => handlePreviewStudent(pending)}
-                    className="gap-2"
-                  >
-                    <Eye className="h-4 w-4" />
-                    View Documents
+                  <Button size="sm" variant="outline" onClick={() => openAdminEnrollView(enr)} className="gap-2">
+                    <Eye className="h-4 w-4" /> View
                   </Button>
                 </div>
-              </div>
               ))}
             </div>
           )}
         </div>
       </Card>
+
+      {/* Enrollment View Dialog */}
+      <Dialog open={adminEnrollOpen} onOpenChange={setAdminEnrollOpen}>
+        <DialogContent className="max-w-4xl sm:max-w-4xl flex flex-col p-0 gap-0 overflow-hidden" style={{ maxHeight: '85vh' }}>
+          {/* Gradient header */}
+          <div className="shrink-0 bg-gradient-to-r from-slate-800 to-slate-700 px-6 py-5 text-white">
+            <div className="flex items-start justify-between">
+              <div>
+                <h2 className="text-lg font-semibold leading-tight">{selectedAdminEnroll?.student || 'Enrollment Details'}</h2>
+                <p className="text-slate-300 text-sm mt-0.5">
+                  {selectedAdminEnroll?.course} &nbsp;·&nbsp; {selectedAdminEnroll?.semester} Sem {selectedAdminEnroll?.school_year} &nbsp;·&nbsp; {selectedAdminEnroll?.type}
+                </p>
+              </div>
+              {selectedAdminEnroll && (
+                <span className={`mt-0.5 px-2.5 py-1 rounded-full text-xs font-semibold ${getEnrollStatusColor(selectedAdminEnroll.status)}`}>
+                  {selectedAdminEnroll.status || 'Unknown'}
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="overflow-y-auto flex-1 p-6">
+            {adminEnrollLoading || !adminEnrollDetails ? (
+              <div className="flex flex-col items-center justify-center py-20 gap-3 text-slate-400">
+                <Loader2 className="h-9 w-9 animate-spin" />
+                <span className="text-sm">Loading enrollment details…</span>
+              </div>
+            ) : (() => {
+              const enrollment = adminEnrollDetails.enrollment || selectedAdminEnroll;
+              const subjects = adminEnrollDetails.subjects || [];
+              const totalUnits = subjects.reduce((s: number, x: any) => s + (x.units || 0), 0);
+              const covStr = enrollment?.scholarship_coverage || '';
+              const covPct = parseFloat(covStr) / 100 || 0;
+              const tuition = enrollment?.tuition || 0;
+              const baseTuition = covPct > 0 ? tuition / (1 - covPct) : tuition;
+              const deduction = covPct > 0 ? baseTuition - tuition : 0;
+              const miscTotal = (enrollment?.registration || 0) + (enrollment?.library || 0) + (enrollment?.lab || 0) + (enrollment?.id_fee || 0) + (enrollment?.others || 0);
+              return (
+                <div className="grid grid-cols-5 gap-6">
+                  {/* ── Left column ── */}
+                  <div className="col-span-2 space-y-5">
+
+                    {/* Subjects */}
+                    <section>
+                      <div className="flex items-center gap-2 mb-3">
+                        <div className="w-1 h-4 rounded-full bg-emerald-500" />
+                        <h4 className="font-semibold text-sm text-slate-700">Assigned Subjects</h4>
+                        {subjects.length > 0 && (
+                          <span className="ml-auto text-xs text-slate-400">{totalUnits} units total</span>
+                        )}
+                      </div>
+                      {subjects.length === 0 ? (
+                        <p className="text-xs text-slate-400 italic pl-3">No subjects assigned yet.</p>
+                      ) : (
+                        <div className="space-y-1.5">
+                          {subjects.map((s: any, i: number) => (
+                            <div key={i} className="flex items-center justify-between px-3 py-2 rounded-lg bg-slate-50 border border-slate-100 text-xs">
+                              <div>
+                                <span className="font-semibold text-slate-800">{s.subject_code}</span>
+                                <p className="text-slate-500 mt-0.5 leading-tight">{s.subject_name}</p>
+                              </div>
+                              <span className="shrink-0 ml-2 text-slate-500 font-medium">{s.units}u</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </section>
+
+                    {/* Documents */}
+                    <section>
+                      <div className="flex items-center gap-2 mb-3">
+                        <div className="w-1 h-4 rounded-full bg-blue-500" />
+                        <h4 className="font-semibold text-sm text-slate-700">Documents</h4>
+                        {adminEnrollDocuments.length > 0 && (
+                          <span className="ml-auto text-xs text-slate-400">{adminEnrollDocuments.length} file{adminEnrollDocuments.length !== 1 ? 's' : ''}</span>
+                        )}
+                      </div>
+                      {adminEnrollDocuments.length === 0 ? (
+                        <p className="text-xs text-slate-400 italic pl-3">No documents uploaded.</p>
+                      ) : (
+                        <div className="space-y-1.5">
+                          {adminEnrollDocuments.map((doc: any) => (
+                            <div key={doc.id} className="flex items-center justify-between px-3 py-2 rounded-lg border border-slate-100 bg-white text-xs hover:bg-slate-50 transition-colors">
+                              <span className="truncate flex-1 text-slate-700">{doc.document_type || doc.file_name}</span>
+                              <button
+                                onClick={() => handleAdminDownloadDocument(doc.id)}
+                                className="ml-2 shrink-0 flex items-center gap-1 text-blue-600 hover:text-blue-800 font-medium"
+                              >
+                                <Download className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </section>
+                  </div>
+
+                  {/* ── Right column: Fee Breakdown ── */}
+                  <div className="col-span-3 space-y-5">
+
+                    {/* Scholarship badge */}
+                    {enrollment?.scholarship_type && enrollment.scholarship_type !== 'None' && (
+                      <div className="flex items-start gap-3 p-3.5 rounded-xl bg-gradient-to-r from-indigo-50 to-blue-50 border border-indigo-100">
+                        <div className="mt-0.5 p-1.5 rounded-lg bg-indigo-100">
+                          <GraduationCap className="h-4 w-4 text-indigo-600" />
+                        </div>
+                        <div>
+                          <p className="text-sm font-semibold text-indigo-700">{enrollment.scholarship_type}</p>
+                          {enrollment.scholarship_coverage && (
+                            <p className="text-xs text-slate-500 mt-0.5">{enrollment.scholarship_coverage} tuition coverage applied</p>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Fee line items */}
+                    <section>
+                      <div className="flex items-center gap-2 mb-3">
+                        <div className="w-1 h-4 rounded-full bg-violet-500" />
+                        <h4 className="font-semibold text-sm text-slate-700">Fee Breakdown</h4>
+                      </div>
+                      <div className="rounded-xl border border-slate-100 overflow-hidden">
+                        {[
+                          ['Tuition', tuition],
+                          ['Registration', enrollment?.registration || 0],
+                          ['Library', enrollment?.library || 0],
+                          ['Laboratory', enrollment?.lab || 0],
+                          ['ID Fee', enrollment?.id_fee || 0],
+                          ['Others', enrollment?.others || 0],
+                        ].map(([label, val], i, arr) => (
+                          <div key={label as string} className={`flex items-center justify-between px-4 py-2.5 text-sm ${i < arr.length - 1 ? 'border-b border-slate-100' : ''} ${i % 2 === 0 ? 'bg-white' : 'bg-slate-50/60'}`}>
+                            <span className="text-slate-500">{label}</span>
+                            <span className="font-medium text-slate-800">₱{Number(val).toLocaleString('en-US', { minimumFractionDigits: 2 })}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+
+                    {/* Summary card */}
+                    <div className="rounded-xl bg-slate-900 text-white p-4 space-y-2.5">
+                      {totalUnits > 0 && (
+                        <div className="flex justify-between text-sm text-slate-400">
+                          <span>Subject fees &nbsp;({totalUnits} units × ₱700)</span>
+                          <span>₱{(totalUnits * 700).toLocaleString('en-US', { minimumFractionDigits: 2 })}</span>
+                        </div>
+                      )}
+                      <div className="flex justify-between text-sm text-slate-400">
+                        <span>Misc. fees</span>
+                        <span>₱{miscTotal.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span>
+                      </div>
+                      {deduction > 0 && (
+                        <div className="flex justify-between text-sm text-slate-900 font-medium">
+                          <span>Scholarship deduction&nbsp;({covStr})</span>
+                          <span>−₱{deduction.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span>
+                        </div>
+                      )}
+                      <div className="h-px bg-white/10" />
+                      <div className="flex justify-between items-baseline">
+                        <span className="text-sm text-slate-400">Total Amount Due</span>
+                        <span className="text-slate-900 font-bold text-2xl">₱{(enrollment?.total_amount || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+
+          <div className="shrink-0 flex justify-end px-6 py-4 border-t bg-slate-50">
+            <Button variant="outline" onClick={() => setAdminEnrollOpen(false)}>Close</Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 
@@ -2225,7 +2429,7 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
               }`}
             >
               <ClipboardList className="h-5 w-5" />
-              Enrollment Requests
+              Enrollments
             </button>
             
             <button
@@ -2238,18 +2442,6 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
             >
               <CreditCard className="h-5 w-5" />
               Transactions
-            </button>
-
-            <button
-              onClick={() => setActiveSection('Scholarship Applications')}
-              className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all ${
-                activeSection === 'Scholarship Applications'
-                  ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-lg'
-                  : 'text-slate-700 hover:bg-slate-100'
-              }`}
-            >
-              <GraduationCap className="h-5 w-5" />
-              Scholarship Applications
             </button>
 
             {/* Faculty moved into Manage submenu; no top-level Faculty button */}
@@ -2357,7 +2549,7 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
               <div>
                 <h1 className="text-2xl mb-1">
                   {activeSection === 'Dashboard' && 'Admin Dashboard'}
-                  {activeSection === 'Enrollment Request' && 'Enrollment Requests'}
+                  {activeSection === 'Enrollment Request' && 'Enrollments'}
                   {activeSection === 'Transactions' && 'Transactions'}
                   {activeSection === 'Manage Students' && 'Manage Students'}
                   {activeSection === 'Manage Teachers' && 'Manage Teachers'}
@@ -2386,7 +2578,6 @@ export default function AdminDashboard({ onLogout }: AdminDashboardProps) {
             {activeSection === 'Dashboard' && renderDashboardContent()}
             {activeSection === 'Enrollment Request' && renderEnrollmentRequestsContent()}
             {activeSection === 'Transactions' && renderTransactionsContent()}
-            {activeSection === 'Scholarship Applications' && <RegistrarScholarshipReview />}
             {activeSection === 'Manage Students' && renderManageStudentsContent()}
             {activeSection === 'Manage Teachers' && renderManageFacultyContent()}
             {activeSection === 'Manage Faculty' && renderManageFacultyContent()}

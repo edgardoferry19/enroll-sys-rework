@@ -171,7 +171,7 @@ export const register = async (req: Request, res: Response) => {
           student_type, course, year_level, contact_number, address, birth_date, gender, status
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active')`,
         [userId, finalStudentId, first_name || null, middle_name || null, last_name || null, suffix || null,
-          student_type || 'New', course || null, year_level || null, contact_number || null, address || null, birth_date || null, gender || null]
+          student_type ? (student_type.charAt(0).toUpperCase() + student_type.slice(1).toLowerCase()) : 'New', course || null, year_level || null, contact_number || null, address || null, birth_date || null, gender || null]
       );
     }
 

@@ -16,7 +16,12 @@ import {
   CheckCircle,
   Loader2,
   AlertCircle,
-  Plus
+  Plus,
+  Trash2,
+  Calendar,
+  Clock,
+  BookOpen,
+  X
 } from 'lucide-react';
 import { Card } from './ui/card';
 import { Badge } from './ui/badge';
@@ -36,6 +41,8 @@ import { registrarService } from '../services/registrar.service';
 import { adminService } from '../services/admin.service';
 import { gradesService } from '../services/grades.service';
 import { maintenanceService } from '../services/maintenance.service';
+import { subjectService } from '../services/subject.service';
+import { enrollmentService } from '../services/enrollment.service';
 
 interface RegistrarDashboardProps {
   onLogout: () => void;
@@ -44,17 +51,20 @@ interface RegistrarDashboardProps {
 export default function RegistrarDashboard({ onLogout }: RegistrarDashboardProps) {
   const [activeSection, setActiveSection] = useState('Dashboard');
   const [pendingEnrollments, setPendingEnrollments] = useState<any[]>([]);
-  const [pendingSubjectAssessments, setPendingSubjectAssessments] = useState<any[]>([]);
   const [assessDialogOpen, setAssessDialogOpen] = useState(false);
-  const [subjectAssessDialogOpen, setSubjectAssessDialogOpen] = useState(false);
   const [approvalDialogOpen, setApprovalDialogOpen] = useState(false);
   const [approvalAction, setApprovalAction] = useState<{ type: 'approve' | 'reject'; enrollment: any } | null>(null);
   const [approvalRemarks, setApprovalRemarks] = useState('');
   const [previewDocumentsOpen, setPreviewDocumentsOpen] = useState(false);
   const [previewEnrollment, setPreviewEnrollment] = useState<any>(null);
   const [selectedEnrollmentForAssess, setSelectedEnrollmentForAssess] = useState<any>(null);
-  const [selectedSubjectAssessment, setSelectedSubjectAssessment] = useState<any>(null);
   const [subjectAssessmentDetails, setSubjectAssessmentDetails] = useState<any>(null);
+  const [availableSubjects, setAvailableSubjects] = useState<any[]>([]);
+  const [subjectFilters, setSubjectFilters] = useState({
+    course: '',
+    year_level: '',
+    semester: ''
+  });
   const [assessmentForm, setAssessmentForm] = useState({
     tuition: 0,
     registration: 0,
@@ -62,17 +72,61 @@ export default function RegistrarDashboard({ onLogout }: RegistrarDashboardProps
     lab: 0,
     id_fee: 0,
     others: 0,
-    remarks: ''
+    remarks: '',
+    scholarship_coverage: ''
   });
-  const [subjectAssessmentForm, setSubjectAssessmentForm] = useState({
-    tuition: 0,
-    registration: 0,
-    library: 0,
-    lab: 0,
-    id_fee: 0,
-    others: 0,
-    remarks: ''
-  });
+
+  const SCHOLARSHIP_DEFINITIONS: any = {
+    'Merit Scholarship': {
+      coverage: ['Highest Honors — 100%','High Honors — 50%'],
+      duties: 'Complete 50 hours of Student Assistance Work per term and maintain grade requirements based on scholarship level.'
+    },
+    'Academic Scholarship': {
+      coverage: ['GWA 1.25 — 100%','GWA 1.50 — 50%','GWA 1.75 — 20%'],
+      duties: 'Complete 50 hours of Student Assistance Work per term and maintain required academic standing.'
+    },
+    'Financial Assistance Scholarship': {
+      coverage: ['50% scholarship'],
+      duties: 'No failing grades. Complete 50 hours of Student Assistance Work per term.'
+    },
+    'Working Student Scholarship': {
+      coverage: ['MI ≤ ₱17,500 — 50%','MI ₱20,000–22,499 — 40%','MI ₱22,500–25,000 — 30%'],
+      duties: 'Complete 50 hours of Student Assistance Work per term. Maximum residency: 7 years and 1 term.'
+    },
+    'Partnership Scholarships': {
+      coverage: ['AFP/NBI/PNP — per MOU','LGU — 50%'],
+      duties: 'No failing grades. Complete program within allotted time.'
+    },
+    'Promotional Scholarship Grants': {
+      coverage: ['Depends on approved grant/campaign'],
+      duties: 'Duties depend on terms of the approved campaign or grant.'
+    }
+  };
+
+  const calculateTuition = (coverage: string | undefined) => {
+    const baseTuition = 14000;
+    if (!coverage) return baseTuition;
+
+    if (coverage.includes('100%')) return 0;
+    if (coverage.includes('50%')) return baseTuition * 0.5;
+    if (coverage.includes('40%')) return baseTuition * 0.6;
+    if (coverage.includes('30%')) return baseTuition * 0.7;
+    if (coverage.includes('25%')) return baseTuition * 0.75;
+    if (coverage.includes('20%')) return baseTuition * 0.8;
+    
+    return baseTuition;
+  };
+
+  const getTuitionDeduction = (coverage: string | undefined, baseTuition: number = 14000) => {
+    if (!coverage) return 0;
+    if (coverage.includes('100%')) return baseTuition;
+    if (coverage.includes('50%')) return baseTuition * 0.5;
+    if (coverage.includes('40%')) return baseTuition * 0.4;
+    if (coverage.includes('30%')) return baseTuition * 0.3;
+    if (coverage.includes('25%')) return baseTuition * 0.25;
+    if (coverage.includes('20%')) return baseTuition * 0.2;
+    return 0;
+  };
   const [loading, setLoading] = useState(true);
   const [dashboardStats, setDashboardStats] = useState<any>(null);
   const [studentRecords, setStudentRecords] = useState<any[]>([]);
@@ -147,12 +201,6 @@ export default function RegistrarDashboard({ onLogout }: RegistrarDashboardProps
           if (sectionsResp.success) {
             setSections(sectionsResp.data || []);
           }
-      } else if (activeSection === 'Subject Assessments') {
-        // Fetch enrollments pending registrar subject assessment
-        const resp = await registrarService.getPendingSubjectAssessments();
-        if (resp.success) {
-          setPendingSubjectAssessments(resp.data || []);
-        }
       }
     } catch (err: any) {
       setError(err.message || 'Failed to fetch data');
@@ -173,34 +221,87 @@ export default function RegistrarDashboard({ onLogout }: RegistrarDashboardProps
     }
   };
 
-  const openAssessDialog = (enrollment: any) => {
+  const openAssessDialog = async (enrollment: any) => {
     setSelectedEnrollmentForAssess(enrollment);
-    setAssessmentForm({ tuition: 14000, registration: 1500, library: 500, lab: 2000, id_fee: 200, others: 300, remarks: '' });
+    const initialCoverage = enrollment.scholarship_type && enrollment.scholarship_type !== 'None'
+      ? SCHOLARSHIP_DEFINITIONS[enrollment.scholarship_type]?.coverage?.[0]
+      : '';
+    setAssessmentForm({
+      tuition: 14000,
+      registration: 1500,
+      library: 500,
+      lab: 2000,
+      id_fee: 200,
+      others: 300,
+      remarks: '',
+      scholarship_coverage: initialCoverage
+    });
     setAssessDialogOpen(true);
-  };
-
-  const openSubjectAssessDialog = async (enrollment: any) => {
-    setSelectedSubjectAssessment(enrollment);
     try {
-      const resp = await registrarService.getEnrollmentAssessmentDetails(enrollment.id);
-      if (resp.success) {
-        setSubjectAssessmentDetails(resp.data);
-        // Pre-calculate tuition based on units (700 per unit)
-        const totalUnits = resp.data.subjects?.reduce((sum: number, s: any) => sum + (s.units || 0), 0) || 0;
-        setSubjectAssessmentForm({
-          tuition: 14000,
-          registration: 1500,
-          library: 500,
-          lab: 2000,
-          id_fee: 200,
-          others: 300,
-          remarks: ''
-        });
+      const [detailsResp, subjResp] = await Promise.all([
+        registrarService.getEnrollmentAssessmentDetails(enrollment.id),
+        subjectService.getSubjectsByCourse(enrollment.course, enrollment.year_level, enrollment.semester)
+      ]);
+      const allSubjects: any[] = subjResp.success ? (subjResp.data || []) : [];
+      const alreadyAdded: any[] = detailsResp.success ? (detailsResp.data?.subjects || []) : [];
+      setAvailableSubjects(allSubjects);
+
+      // Auto-add any subject not yet enrolled
+      const alreadyIds = new Set(alreadyAdded.map((s: any) => s.subject_id));
+      const toAdd = allSubjects.filter((s: any) => !alreadyIds.has(s.id));
+      if (toAdd.length > 0) {
+        await Promise.all(toAdd.map((s: any) => enrollmentService.addSubject(enrollment.id, s.id).catch(() => {})));
+      }
+      // Refresh after bulk-add
+      const refreshed = await registrarService.getEnrollmentAssessmentDetails(enrollment.id);
+      if (refreshed.success) {
+        setSubjectAssessmentDetails(refreshed.data);
+        const totalUnits = refreshed.data.subjects?.reduce((sum: number, s: any) => sum + (s.units || 0), 0) || 0;
+        setAssessmentForm(prev => ({ ...prev, tuition: totalUnits * 700 }));
+      } else {
+        setSubjectAssessmentDetails(detailsResp.success ? detailsResp.data : null);
       }
     } catch (err) {
-      console.error('Failed to fetch assessment details:', err);
+      console.error('Failed to load subjects for assessment:', err);
+      setSubjectAssessmentDetails(null);
+      setAvailableSubjects([]);
     }
-    setSubjectAssessDialogOpen(true);
+  };
+
+  const handleAddSubjectToEnrollment = async (subjectId: number) => {
+    if (!selectedEnrollmentForAssess) return;
+    try {
+      setLoading(true);
+      await enrollmentService.addSubject(selectedEnrollmentForAssess.id, subjectId);
+      const resp = await registrarService.getEnrollmentAssessmentDetails(selectedEnrollmentForAssess.id);
+      if (resp.success) {
+        setSubjectAssessmentDetails(resp.data);
+        const totalUnits = resp.data.subjects?.reduce((sum: number, s: any) => sum + (s.units || 0), 0) || 0;
+        setAssessmentForm(prev => ({ ...prev, tuition: totalUnits * 700 }));
+      }
+    } catch (err: any) {
+      alert(err.message || 'Failed to add subject');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRemoveSubjectFromEnrollment = async (subjectId: number) => {
+    if (!selectedEnrollmentForAssess) return;
+    try {
+      setLoading(true);
+      await enrollmentService.removeSubject(selectedEnrollmentForAssess.id, subjectId);
+      const resp = await registrarService.getEnrollmentAssessmentDetails(selectedEnrollmentForAssess.id);
+      if (resp.success) {
+        setSubjectAssessmentDetails(resp.data);
+        const totalUnits = resp.data.subjects?.reduce((sum: number, s: any) => sum + (s.units || 0), 0) || 0;
+        setAssessmentForm(prev => ({ ...prev, tuition: totalUnits * 700 }));
+      }
+    } catch (err: any) {
+      alert(err.message || 'Failed to remove subject');
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleAssignSection = async () => {
@@ -219,33 +320,44 @@ export default function RegistrarDashboard({ onLogout }: RegistrarDashboardProps
     }
   };
 
-  const handleApproveSubjectAssessment = async () => {
-    if (!selectedSubjectAssessment) return;
-    try {
-      setLoading(true);
-      await registrarService.approveSubjectAssessment(selectedSubjectAssessment.id, subjectAssessmentForm);
-      setSubjectAssessDialogOpen(false);
-      alert('Subject assessment approved. Forwarded to Dean for approval.');
-      fetchData();
-    } catch (err: any) {
-      console.error(err);
-      alert(err.message || 'Failed to approve subject assessment');
-    } finally {
-      setLoading(false);
-    }
+  const handleDownloadScholarship = (path: string) => {
+    const filename = path.split('/').pop();
+    const token = localStorage.getItem('auth_token');
+    const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
+    const url = `${baseUrl}/api/registrar/scholarships/download/${filename}?token=${token}`;
+    window.open(url, '_blank');
+  };
+
+  const handleDownloadDocument = (docId: number) => {
+    const token = localStorage.getItem('auth_token');
+    const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
+    const url = `${baseUrl}/api/admin/documents/${docId}/download?token=${token}`;
+    window.open(url, '_blank');
   };
 
   const handleAssessEnrollment = async () => {
     if (!selectedEnrollmentForAssess) return;
+    if (!subjectAssessmentDetails?.subjects?.length) {
+      alert('Please assign at least one subject before completing assessment.');
+      return;
+    }
     try {
       setLoading(true);
-      await registrarService.assessEnrollment(selectedEnrollmentForAssess.id, assessmentForm);
+      // 1. Save fees (send actual post-scholarship tuition to backend)
+      const finalTuition = assessmentForm.tuition - getTuitionDeduction(assessmentForm.scholarship_coverage, assessmentForm.tuition);
+      const formToSubmit = { ...assessmentForm, tuition: finalTuition };
+      await registrarService.assessEnrollment(selectedEnrollmentForAssess.id, formToSubmit);
+      // 2. Forward to Dean
+      await registrarService.approveSubjectAssessment(selectedEnrollmentForAssess.id, {
+        ...formToSubmit,
+        remarks: assessmentForm.remarks
+      });
       setAssessDialogOpen(false);
-      alert('Enrollment assessed successfully');
+      alert('Assessment complete. Enrollment forwarded to Dean for approval.');
       fetchData();
     } catch (err: any) {
       console.error(err);
-      alert(err.message || 'Failed to assess enrollment');
+      alert(err.message || 'Failed to complete assessment');
     } finally {
       setLoading(false);
     }
@@ -836,60 +948,6 @@ export default function RegistrarDashboard({ onLogout }: RegistrarDashboardProps
     );
   };
 
-  const renderSubjectAssessmentsContent = () => {
-    if (loading) {
-      return (
-        <div className="flex items-center justify-center py-12">
-          <Loader2 className="h-8 w-8 animate-spin text-blue-600" />
-        </div>
-      );
-    }
-
-    return (
-      <div>
-        <Card className="border-0 shadow-lg">
-          <div className="bg-gradient-to-r from-blue-600 to-indigo-600 px-6 py-4 rounded-t-lg">
-            <h3 className="text-white font-medium">Pending Subject Assessments</h3>
-            <p className="text-blue-100 text-sm">Review subject selection and set fees before forwarding to Dean</p>
-          </div>
-          <div className="p-6">
-            {pendingSubjectAssessments.length === 0 ? (
-              <p className="text-center text-slate-500 py-8">No enrollments pending subject assessment</p>
-            ) : (
-              <div className="space-y-4">
-                {pendingSubjectAssessments.map((e) => (
-                  <div key={e.id} className="p-4 border rounded-lg hover:bg-slate-50">
-                    <div className="flex items-start justify-between mb-3">
-                      <div className="flex-1">
-                        <h4 className="font-medium text-slate-900">{e.student_name}</h4>
-                        <p className="text-sm text-slate-500">
-                          {e.student_id} • {e.course} • Year {e.year_level}
-                        </p>
-                        <p className="text-sm text-slate-600 mt-1">
-                          {e.school_year} • {e.semester} Semester
-                        </p>
-                        <p className="text-sm text-slate-600">
-                          Subjects: {e.subject_count} • Units: {e.total_units} • Amount: ₱{e.total_amount?.toLocaleString('en-US', { minimumFractionDigits: 2 })}
-                        </p>
-                        <p className="text-xs text-slate-400 mt-1">Submitted {formatTimeAgo(e.updated_at)}</p>
-                      </div>
-                      <Badge className="bg-blue-100 text-blue-700 border-0 text-xs">For Registrar Assessment</Badge>
-                    </div>
-                    <div className="flex gap-2">
-                      <Button size="sm" className="bg-gradient-to-r from-blue-600 to-indigo-600" onClick={() => openSubjectAssessDialog(e)}>
-                        Review & Assess
-                      </Button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </Card>
-      </div>
-    );
-  };
-
   const renderPendingEnrollmentsContent = () => {
     if (loading) {
       return (
@@ -1026,11 +1084,10 @@ export default function RegistrarDashboard({ onLogout }: RegistrarDashboardProps
 
   const menuItems = [
     { name: 'Dashboard', icon: LayoutDashboard },
-    { name: 'Subject Assessments', icon: ClipboardCheck },
+    { name: 'Pending Enrollments', icon: FileText },
     { name: 'Student Records', icon: Users },
     { name: 'Grades Management', icon: ClipboardCheck },
     { name: 'COR Management', icon: Award },
-    { name: 'Pending Enrollments', icon: FileText },
     { name: 'Clearances', icon: CheckCircle },
   ];
 
@@ -1097,7 +1154,6 @@ export default function RegistrarDashboard({ onLogout }: RegistrarDashboardProps
           {/* Content Area */}
           <div className="col-span-9">
             {activeSection === 'Dashboard' && renderDashboardContent()}
-            {activeSection === 'Subject Assessments' && renderSubjectAssessmentsContent()}
             {activeSection === 'Student Records' && renderStudentRecordsContent()}
             {activeSection === 'Grades Management' && renderGradesManagementContent()}
             {activeSection === 'COR Management' && renderCORManagementContent()}
@@ -1109,164 +1165,191 @@ export default function RegistrarDashboard({ onLogout }: RegistrarDashboardProps
       
       {/* Assessment Dialog */}
       <Dialog open={assessDialogOpen} onOpenChange={setAssessDialogOpen}>
-        <DialogContent>
+        <DialogContent className="max-w-6xl sm:max-w-6xl max-h-[92vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>Assess Enrollment</DialogTitle>
-            <DialogDescription>Enter assessment fees for the selected enrollment.</DialogDescription>
+            <DialogTitle>Enrollment Assessment</DialogTitle>
+            <DialogDescription>
+              {selectedEnrollmentForAssess?.first_name} {selectedEnrollmentForAssess?.last_name} — {selectedEnrollmentForAssess?.course} Year {selectedEnrollmentForAssess?.year_level} • {selectedEnrollmentForAssess?.school_year} {selectedEnrollmentForAssess?.semester}
+            </DialogDescription>
           </DialogHeader>
-          <div className="space-y-3">
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <Label>Tuition</Label>
-                <Input type="number" value={assessmentForm.tuition} onChange={(e) => setAssessmentForm({...assessmentForm, tuition: Number(e.target.value)})} />
+
+          <div className="grid grid-cols-2 gap-6">
+            {/* LEFT: Subject Assignment */}
+            <div className="space-y-4 border-r pr-6 flex flex-col">
+              {/* ── Enrolled subjects (top) ── */}
+              <div className="flex-1">
+                <div className="flex items-center justify-between mb-2">
+                  <h4 className="font-bold text-slate-900 flex items-center gap-2 text-sm">
+                    <ClipboardCheck className="h-4 w-4 text-emerald-600" /> Enrolled Subjects
+                  </h4>
+                  {loading && <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-400" />}
+                  {!!subjectAssessmentDetails?.subjects?.length && (
+                    <span className="text-xs text-slate-400 font-medium">
+                      {subjectAssessmentDetails.subjects.reduce((sum: number, s: any) => sum + (s.units || 0), 0)} units
+                    </span>
+                  )}
+                </div>
+                <div className="space-y-1.5 max-h-[320px] overflow-y-auto pr-0.5">
+                  {!subjectAssessmentDetails?.subjects?.length ? (
+                    <div className="p-4 border border-dashed rounded-lg text-center bg-slate-50">
+                      <p className="text-xs text-slate-400">No subjects enrolled yet</p>
+                    </div>
+                  ) : (
+                    subjectAssessmentDetails.subjects.map((s: any) => (
+                      <div key={s.id} className="group flex items-center justify-between px-3 py-2 rounded-lg border border-slate-100 bg-white hover:border-red-200 hover:bg-red-50/30 transition-colors">
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-slate-800 truncate">{s.subject_code}</p>
+                          <p className="text-[11px] text-slate-500 truncate">{s.subject_name} · {s.units}u</p>
+                        </div>
+                        <button
+                          disabled={loading}
+                          onClick={() => handleRemoveSubjectFromEnrollment(s.subject_id)}
+                          className="ml-2 shrink-0 p-1 rounded text-slate-300 hover:text-red-500 hover:bg-red-100 transition-colors opacity-0 group-hover:opacity-100"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
               </div>
-              <div>
-                <Label>Registration</Label>
-                <Input type="number" value={assessmentForm.registration} onChange={(e) => setAssessmentForm({...assessmentForm, registration: Number(e.target.value)})} />
-              </div>
-              <div>
-                <Label>Library</Label>
-                <Input type="number" value={assessmentForm.library} onChange={(e) => setAssessmentForm({...assessmentForm, library: Number(e.target.value)})} />
-              </div>
-              <div>
-                <Label>Lab</Label>
-                <Input type="number" value={assessmentForm.lab} onChange={(e) => setAssessmentForm({...assessmentForm, lab: Number(e.target.value)})} />
-              </div>
-              <div>
-                <Label>ID Fee</Label>
-                <Input type="number" value={assessmentForm.id_fee} onChange={(e) => setAssessmentForm({...assessmentForm, id_fee: Number(e.target.value)})} />
-              </div>
-              <div>
-                <Label>Others</Label>
-                <Input type="number" value={assessmentForm.others} onChange={(e) => setAssessmentForm({...assessmentForm, others: Number(e.target.value)})} />
-              </div>
+
+              {/* ── Removed subjects (bottom) ── */}
+              {(() => {
+                const enrolledIds = new Set((subjectAssessmentDetails?.subjects || []).map((s: any) => s.subject_id));
+                const removed = availableSubjects.filter((s: any) => !enrolledIds.has(s.id));
+                if (removed.length === 0) return null;
+                return (
+                  <div className="pt-3 border-t">
+                    <h4 className="text-xs font-semibold text-slate-400 uppercase tracking-wide mb-2">Removed — click to add back</h4>
+                    <div className="space-y-1.5 max-h-[180px] overflow-y-auto pr-0.5">
+                      {removed.map((s: any) => (
+                        <div key={s.id} className="group flex items-center justify-between px-3 py-2 rounded-lg border border-dashed border-slate-200 bg-slate-50/60 hover:border-indigo-300 hover:bg-indigo-50/30 transition-colors">
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-slate-500 truncate">{s.subject_code}</p>
+                            <p className="text-[11px] text-slate-400 truncate">{s.subject_name} · {s.units}u</p>
+                          </div>
+                          <button
+                            disabled={loading}
+                            onClick={() => handleAddSubjectToEnrollment(s.id)}
+                            className="ml-2 shrink-0 p-1 rounded text-slate-300 hover:text-indigo-600 hover:bg-indigo-100 transition-colors opacity-0 group-hover:opacity-100"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
-            <div>
-              <Label>Remarks</Label>
-              <Input value={assessmentForm.remarks} onChange={(e) => setAssessmentForm({...assessmentForm, remarks: e.target.value})} />
-            </div>
-            <div className="flex gap-2 justify-end mt-4">
-              <Button variant="outline" onClick={() => setAssessDialogOpen(false)}>Cancel</Button>
-              <Button onClick={handleAssessEnrollment}>Assess</Button>
+
+            {/* RIGHT: Scholarship + Fees */}
+            <div className="space-y-4">
+              {selectedEnrollmentForAssess?.scholarship_type && selectedEnrollmentForAssess.scholarship_type !== 'None' && (
+                <div className="p-4 bg-slate-100/50 border border-slate-200 rounded-xl">
+                  <div className="flex justify-between items-center mb-3">
+                    <div className="flex items-center gap-2 text-indigo-700">
+                      <div className="h-7 w-7 rounded-full bg-indigo-100 flex items-center justify-center">
+                        <FileText className="h-3.5 w-3.5" />
+                      </div>
+                      <h4 className="font-bold text-sm">Scholarship: {selectedEnrollmentForAssess.scholarship_type}</h4>
+                    </div>
+                    {selectedEnrollmentForAssess.scholarship_letter_path && (
+                      <button onClick={() => handleDownloadScholarship(selectedEnrollmentForAssess.scholarship_letter_path)}
+                        className="text-xs text-blue-600 flex items-center gap-1 bg-white px-2 py-1 rounded border shadow-sm hover:bg-slate-50">
+                        <Download className="h-3 w-3" /> Letter
+                      </button>
+                    )}
+                  </div>
+                  <Label className="text-slate-500 text-xs font-medium mb-2 block">Select Coverage</Label>
+                  <div className="grid grid-cols-1 gap-1.5">
+                    {(SCHOLARSHIP_DEFINITIONS[selectedEnrollmentForAssess.scholarship_type]?.coverage || []).map((c: string) => (
+                      <button key={c} type="button"
+                        onClick={() => setAssessmentForm({ ...assessmentForm, scholarship_coverage: c })}
+                        className={`px-3 py-2 rounded-lg text-xs font-bold text-left transition-all border-2 ${
+                          assessmentForm.scholarship_coverage === c
+                            ? 'bg-indigo-100 text-slate-900 border-indigo-500 shadow-sm'
+                            : 'bg-white text-slate-700 border-slate-200 hover:border-indigo-300'
+                        }`}>{c}</button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <Label className="text-xs">Tuition</Label>
+                  <Input type="number" value={assessmentForm.tuition}
+                    onChange={(e) => setAssessmentForm({...assessmentForm, tuition: Number(e.target.value)})}
+                    className="" />
+                </div>
+                <div><Label className="text-xs">Registration</Label>
+                  <Input type="number" value={assessmentForm.registration} onChange={(e) => setAssessmentForm({...assessmentForm, registration: Number(e.target.value)})} />
+                </div>
+                <div><Label className="text-xs">Library</Label>
+                  <Input type="number" value={assessmentForm.library} onChange={(e) => setAssessmentForm({...assessmentForm, library: Number(e.target.value)})} />
+                </div>
+                <div><Label className="text-xs">Lab</Label>
+                  <Input type="number" value={assessmentForm.lab} onChange={(e) => setAssessmentForm({...assessmentForm, lab: Number(e.target.value)})} />
+                </div>
+                <div><Label className="text-xs">ID Fee</Label>
+                  <Input type="number" value={assessmentForm.id_fee} onChange={(e) => setAssessmentForm({...assessmentForm, id_fee: Number(e.target.value)})} />
+                </div>
+                <div><Label className="text-xs">Others</Label>
+                  <Input type="number" value={assessmentForm.others} onChange={(e) => setAssessmentForm({...assessmentForm, others: Number(e.target.value)})} />
+                </div>
+              </div>
+
+              <div>
+                <Label className="text-xs">Remarks</Label>
+                <Input value={assessmentForm.remarks} onChange={(e) => setAssessmentForm({...assessmentForm, remarks: e.target.value})} placeholder="Notes for the Dean..." />
+              </div>
+
+              <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 text-sm space-y-2">
+                {(() => {
+                  const totalUnits = subjectAssessmentDetails?.subjects?.reduce((sum: number, s: any) => sum + (s.units || 0), 0) || 0;
+                  const perUnit = totalUnits > 0 ? Math.round(assessmentForm.tuition / totalUnits) : 0;
+                  return totalUnits > 0 ? (
+                    <div className="flex justify-between text-slate-600">
+                      <span>Tuition ({totalUnits} units × ₱{perUnit.toLocaleString()}/unit):</span>
+                      <span>₱{assessmentForm.tuition.toLocaleString()}.00</span>
+                    </div>
+                  ) : null;
+                })()}
+                {assessmentForm.scholarship_coverage && (
+                  <div className="flex justify-between text-emerald-600 font-semibold bg-emerald-50 px-3 py-1.5 rounded-lg border border-emerald-100">
+                    <span className="flex items-center gap-1.5"><div className="h-1.5 w-1.5 rounded-full bg-emerald-500" /> Scholarship Deduction:</span>
+                    <span>- ₱{getTuitionDeduction(assessmentForm.scholarship_coverage, assessmentForm.tuition).toLocaleString()}.00</span>
+                  </div>
+                )}
+                <div className="flex justify-between text-slate-500">
+                  <span>Misc Fees:</span>
+                  <span>₱{(assessmentForm.registration + assessmentForm.library + assessmentForm.lab + assessmentForm.id_fee + assessmentForm.others).toLocaleString()}.00</span>
+                </div>
+                <div className="h-px bg-slate-200" />
+                <div className="flex justify-between font-bold text-slate-900 pt-1">
+                  <span className="text-base">Total Assessment:</span>
+                  <span className="text-2xl text-indigo-600 font-mono">
+                    ₱{(assessmentForm.tuition - getTuitionDeduction(assessmentForm.scholarship_coverage, assessmentForm.tuition) + assessmentForm.registration + assessmentForm.library + assessmentForm.lab + assessmentForm.id_fee + assessmentForm.others).toLocaleString()}.00
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex gap-2 justify-end pt-2">
+                <Button variant="outline" onClick={() => setAssessDialogOpen(false)}>Cancel</Button>
+                <Button onClick={handleAssessEnrollment} disabled={loading || !subjectAssessmentDetails?.subjects?.length}
+                  className="">
+                  {loading && <Loader2 className="h-4 w-4 animate-spin mr-2" />}
+                  Complete & Forward to Dean
+                </Button>
+              </div>
             </div>
           </div>
         </DialogContent>
       </Dialog>
 
-      {/* Subject Assessment Dialog */}
-      <Dialog open={subjectAssessDialogOpen} onOpenChange={setSubjectAssessDialogOpen}>
-        <DialogContent className="max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>Subject Assessment Review</DialogTitle>
-            <DialogDescription>Review subjects and set assessment fees before forwarding to Dean</DialogDescription>
-          </DialogHeader>
-          {selectedSubjectAssessment && (
-            <div className="space-y-4">
-              {/* Student Info */}
-              <div className="p-3 bg-slate-50 rounded-lg">
-                <p className="font-medium">{selectedSubjectAssessment.student_name}</p>
-                <p className="text-sm text-slate-500">
-                  {selectedSubjectAssessment.student_id} • {selectedSubjectAssessment.course} • Year {selectedSubjectAssessment.year_level}
-                </p>
-                <p className="text-sm text-slate-600">
-                  {selectedSubjectAssessment.school_year} • {selectedSubjectAssessment.semester} Semester
-                </p>
-              </div>
-
-              {/* Subjects List */}
-              {subjectAssessmentDetails?.subjects && (
-                <div>
-                  <h4 className="font-medium mb-2">Selected Subjects</h4>
-                  <div className="border rounded-lg overflow-hidden">
-                    <table className="w-full text-sm">
-                      <thead className="bg-slate-100">
-                        <tr>
-                          <th className="px-3 py-2 text-left">Code</th>
-                          <th className="px-3 py-2 text-left">Subject</th>
-                          <th className="px-3 py-2 text-center">Units</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {subjectAssessmentDetails.subjects.map((s: any) => (
-                          <tr key={s.id} className="border-t">
-                            <td className="px-3 py-2">{s.subject_code}</td>
-                            <td className="px-3 py-2">{s.subject_name}</td>
-                            <td className="px-3 py-2 text-center">{s.units}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                      <tfoot className="bg-slate-50 font-medium">
-                        <tr className="border-t">
-                          <td className="px-3 py-2" colSpan={2}>Total Units</td>
-                          <td className="px-3 py-2 text-center">
-                            {subjectAssessmentDetails.subjects.reduce((sum: number, s: any) => sum + (s.units || 0), 0)}
-                          </td>
-                        </tr>
-                      </tfoot>
-                    </table>
-                  </div>
-                </div>
-              )}
-
-              {/* Fee Breakdown */}
-              <div>
-                <h4 className="font-medium mb-2">Assessment Fees</h4>
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <Label>Tuition (₱700/unit)</Label>
-                    <Input type="number" value={subjectAssessmentForm.tuition} onChange={(e) => setSubjectAssessmentForm({...subjectAssessmentForm, tuition: Number(e.target.value)})} />
-                  </div>
-                  <div>
-                    <Label>Registration</Label>
-                    <Input type="number" value={subjectAssessmentForm.registration} onChange={(e) => setSubjectAssessmentForm({...subjectAssessmentForm, registration: Number(e.target.value)})} />
-                  </div>
-                  <div>
-                    <Label>Library</Label>
-                    <Input type="number" value={subjectAssessmentForm.library} onChange={(e) => setSubjectAssessmentForm({...subjectAssessmentForm, library: Number(e.target.value)})} />
-                  </div>
-                  <div>
-                    <Label>Lab</Label>
-                    <Input type="number" value={subjectAssessmentForm.lab} onChange={(e) => setSubjectAssessmentForm({...subjectAssessmentForm, lab: Number(e.target.value)})} />
-                  </div>
-                  <div>
-                    <Label>ID Fee</Label>
-                    <Input type="number" value={subjectAssessmentForm.id_fee} onChange={(e) => setSubjectAssessmentForm({...subjectAssessmentForm, id_fee: Number(e.target.value)})} />
-                  </div>
-                  <div>
-                    <Label>Others</Label>
-                    <Input type="number" value={subjectAssessmentForm.others} onChange={(e) => setSubjectAssessmentForm({...subjectAssessmentForm, others: Number(e.target.value)})} />
-                  </div>
-                </div>
-                <div className="mt-3 p-3 bg-blue-50 rounded-lg">
-                  <p className="font-medium text-blue-900">
-                    Total Amount: ₱{(
-                      subjectAssessmentForm.tuition +
-                      subjectAssessmentForm.registration +
-                      subjectAssessmentForm.library +
-                      subjectAssessmentForm.lab +
-                      subjectAssessmentForm.id_fee +
-                      subjectAssessmentForm.others
-                    ).toLocaleString('en-US', { minimumFractionDigits: 2 })}
-                  </p>
-                </div>
-              </div>
-
-              <div>
-                <Label>Remarks</Label>
-                <Input value={subjectAssessmentForm.remarks} onChange={(e) => setSubjectAssessmentForm({...subjectAssessmentForm, remarks: e.target.value})} placeholder="Optional remarks..." />
-              </div>
-
-              <div className="flex gap-2 justify-end mt-4">
-                <Button variant="outline" onClick={() => setSubjectAssessDialogOpen(false)}>Cancel</Button>
-                <Button onClick={handleApproveSubjectAssessment} disabled={loading}>
-                  {loading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
-                  Approve & Forward to Dean
-                </Button>
-              </div>
-            </div>
-          )}
-        </DialogContent>
-      </Dialog>
+      {/* Subject Assessment is now merged into the Enrollment Assessment dialog */}
 
       {/* Assign Section Dialog */}
       <Dialog open={assignDialogOpen} onOpenChange={setAssignDialogOpen}>
@@ -1458,16 +1541,13 @@ export default function RegistrarDashboard({ onLogout }: RegistrarDashboardProps
                           Uploaded: {doc.upload_date ? new Date(doc.upload_date).toLocaleDateString() : 'N/A'}
                         </p>
                       </div>
-                      <a
-                        href={`/api/documents/${doc.id}/download`}
-                        target="_blank"
-                        rel="noreferrer"
-                        download
+                      <button
+                        onClick={() => handleDownloadDocument(doc.id)}
                         className="inline-flex items-center gap-2 px-3 py-1.5 text-xs bg-blue-100 text-blue-700 rounded hover:bg-blue-200"
                       >
                         <Download className="h-4 w-4" />
                         Download
-                      </a>
+                      </button>
                     </div>
                   </div>
                 ))}

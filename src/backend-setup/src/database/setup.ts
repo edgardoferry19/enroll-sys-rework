@@ -37,7 +37,7 @@ async function setupDatabase() {
         middle_name TEXT,
         last_name TEXT NOT NULL,
         suffix TEXT,
-        student_type TEXT NOT NULL CHECK(student_type IN ('New', 'Transferee', 'Returning', 'Continuing', 'Scholar')),
+        student_type TEXT NOT NULL CHECK(student_type IN ('New', 'Transferee', 'Returning', 'Continuing', 'Scholar', 'new', 'transferee', 'returning', 'continuing', 'scholar')),
         course TEXT,
         year_level INTEGER,
         contact_number TEXT,
@@ -79,6 +79,9 @@ async function setupDatabase() {
         rejected_at TEXT,
         total_units INTEGER DEFAULT 0,
         total_amount REAL DEFAULT 0.00,
+        scholarship_type TEXT DEFAULT 'None',
+        scholarship_letter_path TEXT,
+        scholarship_coverage TEXT,
         -- Assessment breakdown fields
         tuition REAL DEFAULT 0.00,
         registration REAL DEFAULT 0.00,
@@ -103,6 +106,15 @@ async function setupDatabase() {
     db.exec('CREATE INDEX IF NOT EXISTS idx_enrollment_status ON enrollments(status)');
 
     // Backfill / add missing assessment columns for existing databases
+    try {
+      db.exec("ALTER TABLE enrollments ADD COLUMN scholarship_type TEXT DEFAULT 'None'");
+    } catch (e) {}
+    try {
+      db.exec("ALTER TABLE enrollments ADD COLUMN scholarship_letter_path TEXT");
+    } catch (e) {}
+    try {
+      db.exec("ALTER TABLE enrollments ADD COLUMN scholarship_coverage TEXT");
+    } catch (e) {}
     try {
       db.exec("ALTER TABLE enrollments ADD COLUMN tuition REAL DEFAULT 0.00");
     } catch (e) {}

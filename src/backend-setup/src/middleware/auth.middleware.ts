@@ -17,12 +17,19 @@ export const authenticate = (req: AuthRequest, res: Response, next: NextFunction
     return next();
   }
 
-  const authHeader = req.headers.authorization || req.headers.Authorization as string | undefined;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+  let token = '';
+  const authHeader = (req.headers.authorization || req.headers.Authorization) as string | undefined;
+  
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    token = authHeader.split(' ')[1];
+  } else if (req.query.token) {
+    token = req.query.token as string;
+  }
+
+  if (!token) {
     return res.status(401).json({ success: false, message: 'Missing authorization token' });
   }
 
-  const token = authHeader.split(' ')[1];
   try {
     const secret = process.env.JWT_SECRET || 'secret';
     const payload: any = jwt.verify(token, secret);

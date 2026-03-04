@@ -103,11 +103,42 @@ class DeanService {
   }
 
   /**
-   * Approve subject selection (moves to "For Payment")
+   * Approve subject selection (moves to "For Payment"), optionally saving edited fees
    */
-  async approveSubjectSelection(enrollmentId: number, remarks?: string): Promise<any> {
+  async approveSubjectSelection(enrollmentId: number, data?: {
+    remarks?: string;
+    tuition?: number; registration?: number; library?: number;
+    lab?: number; id_fee?: number; others?: number;
+  }): Promise<any> {
     try {
-      const response = await api.put(`/dean/enrollments/${enrollmentId}/approve-subjects`, { remarks });
+      const response = await api.put(`/dean/enrollments/${enrollmentId}/approve-subjects`, data || {});
+      return response.data;
+    } catch (error) {
+      throw new Error(handleApiError(error));
+    }
+  }
+
+  async rejectEnrollment(enrollmentId: number, remarks: string): Promise<any> {
+    try {
+      const response = await api.put(`/dean/enrollments/${enrollmentId}/reject`, { remarks });
+      return response.data;
+    } catch (error) {
+      throw new Error(handleApiError(error));
+    }
+  }
+
+  async getEnrollmentDetails(enrollmentId: number): Promise<any> {
+    try {
+      const response = await api.get(`/dean/enrollments/${enrollmentId}/details`);
+      return response.data;
+    } catch (error) {
+      throw new Error(handleApiError(error));
+    }
+  }
+
+  async getEnrollmentDocuments(enrollmentId: number): Promise<any> {
+    try {
+      const response = await api.get(`/admin/enrollments/${enrollmentId}/documents`);
       return response.data;
     } catch (error) {
       throw new Error(handleApiError(error));

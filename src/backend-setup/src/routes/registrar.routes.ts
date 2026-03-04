@@ -9,7 +9,8 @@ import {
   getRegistrarDashboardStats,
   getPendingSubjectAssessments,
   getEnrollmentForAssessment,
-  approveSubjectAssessment
+  approveSubjectAssessment,
+  downloadScholarshipLetter
 } from '../controllers/registrar.controller';
 import { assessEnrollment, verifyPayment, approveEnrollment, rejectEnrollment } from '../controllers/enrollment.controller';
 import { authenticate, authorize } from '../middleware/auth.middleware';
@@ -46,5 +47,8 @@ router.post('/sections/assign', authenticate, authorize('registrar', 'admin', 's
 
 // Reports
 router.get('/reports/enrollments', authenticate, authorize('registrar', 'admin', 'superadmin'), getEnrollmentReport);
+
+// Scholarship Downloads
+router.get('/scholarships/download/:filename', authenticate, authorize('registrar', 'superadmin'), downloadScholarshipLetter);
 
 export default router;

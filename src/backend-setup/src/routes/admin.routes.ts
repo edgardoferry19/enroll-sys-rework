@@ -8,6 +8,7 @@ import {
   getAllEnrollments,
   getEnrollmentById,
   getEnrollmentDocuments,
+  downloadEnrollmentDocument,
   updateEnrollmentStatus,
   getDashboardStats
 } from '../controllers/admin.controller';
@@ -43,7 +44,8 @@ router.delete('/teachers/:id', authenticate, authorize('admin', 'superadmin'), d
 // Enrollments
 router.get('/enrollments', authenticate, authorize('admin', 'superadmin', 'dean', 'registrar'), getAllEnrollments);
 router.get('/enrollments/:id', authenticate, authorize('admin', 'superadmin', 'dean', 'registrar'), getEnrollmentById);
-router.get('/enrollments/:id/documents', authenticate, authorize('admin', 'superadmin', 'registrar'), getEnrollmentDocuments);
+router.get('/enrollments/:id/documents', authenticate, authorize('admin', 'superadmin', 'registrar', 'dean'), getEnrollmentDocuments);
+router.get('/documents/:docId/download', authenticate, authorize('admin', 'superadmin', 'registrar', 'dean'), downloadEnrollmentDocument);
 router.put('/enrollments/:id/status', authenticate, authorize('admin', 'superadmin', 'registrar'), updateEnrollmentStatus);
 router.put('/enrollments/:id/approve-assessment', authenticate, authorize('admin', 'superadmin'), approveEnrollmentAssessment);
 

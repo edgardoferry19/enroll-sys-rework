@@ -36,7 +36,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from './ui/dialog';
-import ScholarshipPage from './ScholarshipPage';
 import {
   Select,
   SelectContent,
@@ -99,6 +98,18 @@ export default function StudentDashboard({ onLogout }: StudentDashboardProps) {
   const [grades, setGrades] = useState<any[]>([]);
   const [loadingGrades, setLoadingGrades] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [scholarshipType, setScholarshipType] = useState<string>('None');
+  const [scholarshipLetter, setScholarshipLetter] = useState<File | null>(null);
+
+  const SCHOLAR_TYPES = [
+    'None',
+    'Merit Scholarship',
+    'Academic Scholarship',
+    'Financial Assistance Scholarship',
+    'Working Student Scholarship',
+    'Partnership Scholarships',
+    'Promotional Scholarship Grants'
+  ];
 
   const normalizeStudentType = (raw?: string) => {
     if (!raw) return '';
@@ -522,6 +533,11 @@ export default function StudentDashboard({ onLogout }: StudentDashboardProps) {
 
   const handleSubmitForAssessment = async () => {
     try {
+      if (scholarshipType !== 'None' && !scholarshipLetter) {
+        alert('Please upload your scholarship letter before proceeding.');
+        return;
+      }
+
       setSubmitting(true);
       
       // Normalize semester to match backend CHECK constraint ('1st', '2nd', 'Summer')
@@ -534,11 +550,16 @@ export default function StudentDashboard({ onLogout }: StudentDashboardProps) {
         : semester;
 
       // Create enrollment
-      const enrollment = await enrollmentService.createEnrollment(schoolYear, normalizedSemester);
+      const enrollment = await enrollmentService.createEnrollment(schoolYear, normalizedSemester, scholarshipType);
       const enrollmentId = enrollment?.data?.id || enrollment?.enrollment?.id || enrollment?.id;
 
       if (!enrollmentId) {
         throw new Error('Failed to retrieve created enrollment id');
+      }
+
+      // Upload scholarship letter if provided
+      if (scholarshipLetter) {
+        await studentService.uploadDocument(scholarshipLetter, 'scholarship_letter', enrollmentId);
       }
 
       // Upload documents if any
@@ -555,6 +576,8 @@ export default function StudentDashboard({ onLogout }: StudentDashboardProps) {
       setEnrollmentStep(1);
       setStudentType('');
       setUploadedDocuments({});
+      setScholarshipType('None');
+      setScholarshipLetter(null);
       setActiveSection('Dashboard');
       await fetchStudentData();
     } catch (error: any) {
@@ -1161,6 +1184,41 @@ export default function StudentDashboard({ onLogout }: StudentDashboardProps) {
 
       {!['Pending Assessment', 'For Admin Approval', 'For Subject Selection', 'For Registrar Assessment', 'For Dean Approval', 'For Payment', 'Payment Verification', 'Enrolled'].includes(enrollmentStatus) && (
         <Card className="border-0 shadow-lg p-6">
+          <div className="mb-8 border-b pb-6">
+            <h3 className="text-lg font-semibold mb-4 text-blue-900">Scholarship Selection</h3>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div>
+                <Label htmlFor="scholarship-type">Scholarship Type</Label>
+                <Select value={scholarshipType} onValueChange={(v) => {
+                  setScholarshipType(v);
+                  if (v === 'None') setScholarshipLetter(null);
+                }}>
+                  <SelectTrigger id="scholarship-type" className="mt-2">
+                    <SelectValue placeholder="Select scholarship type..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {SCHOLAR_TYPES.map(type => (
+                      <SelectItem key={type} value={type}>{type}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              
+              {scholarshipType !== 'None' && (
+                <div>
+                  <DocumentUpload
+                    label="Scholarship Letter"
+                    description="Upload your official scholarship letter or certificate"
+                    docType="scholarship_letter"
+                    onFileSelect={(_type, file) => setScholarshipLetter(file)}
+                    selectedFile={scholarshipLetter as any}
+                    acceptedFormats=".pdf,.jpg,.jpeg,.png"
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+
           {/* Student Type Display (auto-set by admin) */}
           {enrollmentStep === 1 && (
             <div className="space-y-4">
@@ -1516,138 +1574,40 @@ export default function StudentDashboard({ onLogout }: StudentDashboardProps) {
       );
     }
 
-    // Get enrolled subject IDs from current courses
-    const enrolledSubjectIds = currentCourses.map((c: any) => c.subject_id).filter((id: any) => id);
+    const totalUnits = currentCourses.reduce((sum: number, c: any) => sum + (c.units || 0), 0);
 
     return (
       <div>
-        {enrollmentStatus !== 'For Subject Selection' && enrollmentStatus !== 'Enrolled' && (
-          <Alert className="mb-4 bg-orange-50 border-orange-200">
-            <AlertCircle className="h-4 w-4 text-orange-600" />
-            <AlertTitle className="text-orange-900">Subject Selection Not Available</AlertTitle>
-            <AlertDescription className="text-orange-700">
-              {enrollmentStatus === 'none' 
-                ? 'You must complete enrollment first before you can manage subjects.'
-                : `Your enrollment status is: ${enrollmentStatus}. Please complete the enrollment process first.`}
-            </AlertDescription>
-          </Alert>
-        )}
-
         <Card className="border-0 shadow-lg p-6">
           <div className="mb-6">
-            <h3 className="text-lg font-semibold mb-2">Available Subjects</h3>
-            <p className="text-slate-600">Browse and enroll in available subjects for your course.</p>
+            <h3 className="text-lg font-semibold mb-1">Enrolled Subjects</h3>
+            <p className="text-slate-500 text-sm">Subjects assigned by the Registrar and approved by the Dean.</p>
           </div>
 
-          {availableSubjects.length === 0 ? (
-            <p className="text-slate-500 text-center py-8">No subjects available</p>
+          {currentCourses.length === 0 ? (
+            <div className="py-12 text-center text-slate-500">
+              <p className="text-sm">No subjects have been assigned to your enrollment yet.</p>
+            </div>
           ) : (
-            <div className="space-y-3">
-              {availableSubjects.map((subject, index) => {
-                const isEnrolledSubject = enrolledSubjectIds.includes(subject.subjectId);
-                return (
-                  <div 
-                    key={index} 
-                    className={`border rounded-lg p-4 transition-colors ${
-                      enrollmentStatus === 'For Subject Selection' ? 'hover:bg-slate-50' : 'opacity-60'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between">
-                      <div className="flex-1">
-                        <div className="flex items-center gap-2 mb-2">
-                          <Badge className="bg-blue-100 text-blue-700 border-0">
-                            {subject.code}
-                          </Badge>
-                          <span className="text-slate-900 font-medium">{subject.name}</span>
-                          {isEnrolledSubject && (
-                            <Badge className="bg-green-100 text-green-700 border-0">Enrolled</Badge>
-                          )}
-                        </div>
-                        <p className="text-sm text-slate-500">Units: {subject.units}</p>
-                        {subject.course && (
-                          <p className="text-sm text-slate-500">Course: {subject.course}</p>
-                        )}
-                      </div>
-                      {(enrollmentStatus === 'For Subject Selection' || enrollmentStatus === 'Enrolled') && currentEnrollment && (
-                        <div className="flex gap-2">
-                          {!isEnrolledSubject ? (
-                            <Button 
-                              size="sm"
-                              className="bg-gradient-to-r from-blue-600 to-indigo-600"
-                              onClick={() => openScheduleSelector(subject)}
-                            >
-                              Add Subject
-                            </Button>
-                          ) : (
-                            <Button 
-                              size="sm"
-                              variant="outline"
-                              className="text-red-600 hover:bg-red-50"
-                              onClick={() => handleRemoveSubject(subject.subjectId)}
-                            >
-                              Remove
-                            </Button>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {enrollmentStatus === 'For Subject Selection' && currentCourses.length > 0 && (
-            <div className="mt-6 pt-6 border-t">
-              <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 mb-4">
-                <p className="text-sm text-blue-900 mb-2">
-                  <strong>Total Units:</strong> {currentCourses.reduce((sum: number, c: any) => sum + (c.units || 0), 0)}
-                </p>
-                <p className="text-sm text-blue-900">
-                  <strong>Subject Fees:</strong> ₱{(currentCourses.reduce((sum: number, c: any) => sum + (c.units || 0), 0) * 700).toLocaleString('en-US', { minimumFractionDigits: 2 })}
-                </p>
-              </div>
-              <Button 
-                className="w-full bg-gradient-to-r from-green-600 to-green-700"
-                onClick={handleSubmitSubjects}
-                disabled={loading}
-              >
-                {loading ? (
-                  <>
-                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                    Submitting...
-                  </>
-                ) : (
-                  'Submit Subjects for Assessment'
-                )}
-              </Button>
-            </div>
-          )}
-        </Card>
-        {scheduleModalOpen && schedulingSubject && (
-          <div className="fixed inset-0 flex items-center justify-center bg-black bg-opacity-30 z-50">
-            <div className="bg-white p-6 rounded shadow-lg w-[520px]">
-              <h3 className="text-lg mb-3">Select Schedule for {schedulingSubject.name}</h3>
-              <div className="space-y-2 max-h-64 overflow-auto mb-4">
-                {scheduleOptions.map((sch: any) => (
-                  <div key={sch.id} className="p-2 border rounded flex items-center justify-between">
+            <>
+              <div className="space-y-2">
+                {currentCourses.map((c: any, i: number) => (
+                  <div key={i} className="flex items-center justify-between p-3 border rounded-lg bg-slate-50">
                     <div>
-                      <div className="font-medium">{sch.day_time}</div>
-                      <div className="text-xs text-slate-500">{sch.room || 'Room TBA'} • {sch.instructor || 'Instructor TBA'}</div>
+                      <p className="font-semibold text-sm">{c.code}</p>
+                      <p className="text-xs text-slate-500">{c.name}</p>
                     </div>
-                    <div>
-                      <input type="radio" name="selectedSchedule" checked={selectedScheduleForAdd === sch.id} onChange={() => setSelectedScheduleForAdd(sch.id)} />
-                    </div>
+                    <Badge variant="secondary" className="text-xs">{c.units} units</Badge>
                   </div>
                 ))}
               </div>
-              <div className="flex justify-end gap-2">
-                <Button variant="outline" onClick={() => { setScheduleModalOpen(false); setSchedulingSubject(null); }}>Cancel</Button>
-                <Button onClick={confirmAddWithSchedule}>Confirm</Button>
+              <div className="mt-4 pt-4 border-t flex justify-between text-sm font-semibold text-slate-700">
+                <span>Total Units</span>
+                <span>{totalUnits}</span>
               </div>
-            </div>
-          </div>
-        )}
+            </>
+          )}
+        </Card>
       </div>
     );
   };
@@ -2151,17 +2111,6 @@ export default function StudentDashboard({ onLogout }: StudentDashboardProps) {
               <UserCircle className="h-4 w-4" />
               My Profile
             </button>
-            <button
-              onClick={() => setActiveSection('Scholarships')}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all text-sm ${
-                activeSection === 'Scholarships'
-                  ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-lg'
-                  : 'text-slate-700 hover:bg-slate-100'
-              }`}
-            >
-              <GraduationCap className="h-4 w-4" />
-              Scholarships
-            </button>
           </nav>
 
           <div className="p-3 border-t border-slate-200">
@@ -2237,7 +2186,6 @@ export default function StudentDashboard({ onLogout }: StudentDashboardProps) {
             {activeSection === 'Subjects' && renderSubjectsContent()}
             {activeSection === 'My Schedule' && renderScheduleContent()}
             {activeSection === 'My Profile' && renderProfileContent()}
-            {activeSection === 'Scholarships' && <ScholarshipPage />}
             {activeSection === 'Tuition and Fees' && renderTuitionFeesContent()}
             {activeSection === 'Grades' && renderGradesContent && renderGradesContent()}
             {/* Notifications Modal */}
@@ -2339,10 +2287,27 @@ export default function StudentDashboard({ onLogout }: StudentDashboardProps) {
                   <DialogDescription>Review assessment fees and subject fees for this enrollment.</DialogDescription>
                 </DialogHeader>
                 <div className="space-y-4 mt-4">
+                  {/* Scholarship Info */}
+                  {enrollmentDetails?.scholarship_type && enrollmentDetails.scholarship_type !== 'None' && (
+                    <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">
+                      <h4 className="text-sm font-semibold text-blue-800 mb-1">Scholarship Applied</h4>
+                      <div className="grid grid-cols-2 gap-1 text-sm text-blue-900">
+                        <div className="text-blue-700">Type</div>
+                        <div className="font-medium">{enrollmentDetails.scholarship_type}</div>
+                        {enrollmentDetails.scholarship_coverage && (
+                          <>
+                            <div className="text-blue-700">Coverage</div>
+                            <div className="font-medium">{enrollmentDetails.scholarship_coverage} of tuition</div>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
                   <div>
                     <h4 className="text-sm font-medium">Assessment Fees</h4>
                     <div className="grid grid-cols-2 gap-2 text-sm mt-2">
-                      <div>Tuition</div>
+                      <div>Tuition {enrollmentDetails?.scholarship_coverage && enrollmentDetails?.scholarship_type !== 'None' ? <span className="text-blue-600 text-xs">(after {enrollmentDetails.scholarship_coverage} discount)</span> : ''}</div>
                       <div className="text-right">₱{(enrollmentDetails?.tuition || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}</div>
                       <div>Registration</div>
                       <div className="text-right">₱{(enrollmentDetails?.registration || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}</div>
@@ -2378,11 +2343,35 @@ export default function StudentDashboard({ onLogout }: StudentDashboardProps) {
                     </div>
                   </div>
 
-                  <div className="border-t pt-3">
-                    <div className="flex justify-between font-semibold">
-                      <div>Total Amount</div>
-                      <div>₱{(enrollmentDetails?.total_amount || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}</div>
-                    </div>
+                  <div className="border-t pt-3 space-y-1">
+                    {(() => {
+                      const covStr = enrollmentDetails?.scholarship_coverage || '';
+                      const covPct = parseFloat(covStr) / 100 || 0;
+                      const baseTuition = covPct > 0 && enrollmentDetails?.tuition != null
+                        ? enrollmentDetails.tuition / (1 - covPct)
+                        : enrollmentDetails?.tuition || 0;
+                      const deduction = covPct > 0 ? baseTuition - (enrollmentDetails?.tuition || 0) : 0;
+                      return (
+                        <>
+                          {deduction > 0 && (
+                            <>
+                              <div className="flex justify-between text-sm text-slate-600">
+                                <div>Subtotal (before scholarship)</div>
+                                <div>₱{(enrollmentDetails?.total_amount + deduction).toLocaleString('en-US', { minimumFractionDigits: 2 })}</div>
+                              </div>
+                              <div className="flex justify-between text-sm text-green-700 font-medium">
+                                <div>Scholarship Deduction ({enrollmentDetails.scholarship_coverage} of tuition)</div>
+                                <div>−₱{deduction.toLocaleString('en-US', { minimumFractionDigits: 2 })}</div>
+                              </div>
+                            </>
+                          )}
+                          <div className="flex justify-between font-semibold text-base pt-1 border-t">
+                            <div>Total Amount Due</div>
+                            <div>₱{(enrollmentDetails?.total_amount || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}</div>
+                          </div>
+                        </>
+                      );
+                    })()}
                   </div>
                 </div>
                 <div className="flex justify-end mt-6">

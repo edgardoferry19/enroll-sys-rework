@@ -15,7 +15,11 @@ import {
   Plus,
   Trash2,
   Loader2,
-  AlertCircle
+  AlertCircle,
+  Download,
+  CheckCircle,
+  XCircle,
+  ClipboardCheck
 } from 'lucide-react';
 import { Card } from './ui/card';
 import { Badge } from './ui/badge';
@@ -88,6 +92,104 @@ export default function DeanDashboard({ onLogout }: DeanDashboardProps) {
   const [approvingId, setApprovingId] = useState<number | null>(null);
   const [analyticsSummary, setAnalyticsSummary] = useState<any>(null);
   const [approvalView, setApprovalView] = useState<'Enrollments' | 'Curriculum' | 'Grades'>('Enrollments');
+  const [deanDetailOpen, setDeanDetailOpen] = useState(false);
+  const [selectedDeanEnrollment, setSelectedDeanEnrollment] = useState<any>(null);
+  const [deanDetails, setDeanDetails] = useState<any>(null);
+  const [deanDocuments, setDeanDocuments] = useState<any[]>([]);
+  const [deanRejectOpen, setDeanRejectOpen] = useState(false);
+  const [deanRejectRemarks, setDeanRejectRemarks] = useState('');
+  const [deanActionLoading, setDeanActionLoading] = useState(false);
+  const [deanFeeForm, setDeanFeeForm] = useState({
+    tuition: 0, registration: 0, library: 0, lab: 0, id_fee: 0, others: 0, remarks: '', scholarship_coverage: ''
+  });
+
+  const SCHOLARSHIP_DEFINITIONS: any = {
+    'Merit Scholarship': { coverage: ['Highest Honors — 100%','High Honors — 50%'] },
+    'Academic Scholarship': { coverage: ['GWA 1.25 — 100%','GWA 1.50 — 50%','GWA 1.75 — 20%'] },
+    'Financial Assistance Scholarship': { coverage: ['50% scholarship'] },
+    'Working Student Scholarship': { coverage: ['MI ≤ ₱17,500 — 50%','MI ₱20,000–22,499 — 40%','MI ₱22,500–25,000 — 30%'] },
+    'Partnership Scholarships': { coverage: ['AFP/NBI/PNP — per MOU','LGU — 50%'] },
+    'Promotional Scholarship Grants': { coverage: ['Depends on approved grant/campaign'] },
+  };
+
+  const getDeanTuitionDeduction = (coverage: string | undefined, baseTuition: number = 0) => {
+    if (!coverage) return 0;
+    if (coverage.includes('100%')) return baseTuition;
+    if (coverage.includes('50%')) return baseTuition * 0.5;
+    if (coverage.includes('40%')) return baseTuition * 0.4;
+    if (coverage.includes('30%')) return baseTuition * 0.3;
+    if (coverage.includes('25%')) return baseTuition * 0.25;
+    if (coverage.includes('20%')) return baseTuition * 0.2;
+    return 0;
+  };
+
+  const openDeanDetail = async (enr: any) => {
+    setSelectedDeanEnrollment(enr);
+    setDeanDetails(null);
+    setDeanDocuments([]);
+    setDeanDetailOpen(true);
+    try {
+      const [detailResp, docsResp] = await Promise.all([
+        deanService.getEnrollmentDetails(enr.id),
+        deanService.getEnrollmentDocuments(enr.id),
+      ]);
+      if (detailResp.success) {
+        setDeanDetails(detailResp.data);
+        const e = detailResp.data.enrollment;
+        setDeanFeeForm({
+          tuition: e.tuition || 0,
+          registration: e.registration || 0,
+          library: e.library || 0,
+          lab: e.lab || 0,
+          id_fee: e.id_fee || 0,
+          others: e.others || 0,
+          remarks: e.remarks || '',
+          scholarship_coverage: e.scholarship_coverage || '',
+        });
+      }
+      if (docsResp.success) setDeanDocuments(docsResp.data || []);
+    } catch (err) {
+      console.error('Failed to load enrollment details', err);
+    }
+  };
+
+  const handleDeanApprove = async () => {
+    if (!selectedDeanEnrollment) return;
+    try {
+      setDeanActionLoading(true);
+      await deanService.approveSubjectSelection(selectedDeanEnrollment.id, deanFeeForm);
+      setDeanDetailOpen(false);
+      await fetchForDeanEnrollments();
+      fetchData();
+    } catch (err: any) {
+      setError(err.message || 'Failed to approve enrollment');
+    } finally {
+      setDeanActionLoading(false);
+    }
+  };
+
+  const handleDeanReject = async () => {
+    if (!selectedDeanEnrollment) return;
+    try {
+      setDeanActionLoading(true);
+      await deanService.rejectEnrollment(selectedDeanEnrollment.id, deanRejectRemarks);
+      setDeanRejectOpen(false);
+      setDeanDetailOpen(false);
+      setDeanRejectRemarks('');
+      await fetchForDeanEnrollments();
+      fetchData();
+    } catch (err: any) {
+      setError(err.message || 'Failed to reject enrollment');
+    } finally {
+      setDeanActionLoading(false);
+    }
+  };
+
+  const handleDeanDownloadDocument = (docId: number) => {
+    const token = localStorage.getItem('auth_token');
+    const baseUrl = (import.meta as any).env?.VITE_API_BASE_URL || 'http://localhost:5000';
+    window.open(`${baseUrl}/api/admin/documents/${docId}/download?token=${token}`, '_blank');
+  };
 
   const [newFacultyForm, setNewFacultyForm] = useState({
     faculty_id: '',
@@ -175,6 +277,8 @@ export default function DeanDashboard({ onLogout }: DeanDashboardProps) {
         if (programsResponse.success) {
           setPrograms(programsResponse.data || []);
         }
+      } else if (activeSection === 'Approval Requests') {
+        await fetchForDeanEnrollments();
       }
     } catch (err: any) {
       setError(err.message || 'Failed to fetch data');
@@ -1122,14 +1226,21 @@ export default function DeanDashboard({ onLogout }: DeanDashboardProps) {
                 ) : (
                   <div className="space-y-3">
                     {forDeanEnrollments.map((enr) => (
-                      <div key={enr.id} className="p-3 bg-slate-50 rounded-lg flex items-center justify-between">
-                        <div className="flex-1">
-                          <p className="text-sm font-medium">{enr.first_name} {enr.last_name} — {enr.course || enr.program_name}</p>
-                          <p className="text-xs text-slate-500">Submitted: {new Date(enr.created_at).toLocaleString()}</p>
-                        </div>
-                        <div className="flex gap-2">
-                          <Button size="sm" variant="outline" onClick={() => handleApproveSubjects(enr.id)} disabled={approvingId === enr.id}>
-                            {approvingId === enr.id ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Approve'}
+                      <div key={enr.id} className="p-4 bg-white border rounded-xl shadow-sm hover:shadow-md transition-all">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex-1 min-w-0">
+                            <p className="font-semibold text-slate-900">{enr.first_name} {enr.last_name}</p>
+                            <p className="text-sm text-slate-600">{enr.course || enr.program_name} • Year {enr.year_level} • {enr.semester} Sem</p>
+                            <p className="text-xs text-slate-400 mt-1">{enr.school_year} — Submitted {new Date(enr.created_at).toLocaleDateString()}</p>
+                            {enr.scholarship_type && enr.scholarship_type !== 'None' && (
+                              <span className="inline-flex items-center gap-1 mt-1 text-[11px] font-medium text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-full border border-indigo-200">
+                                🎓 {enr.scholarship_type}
+                              </span>
+                            )}
+                          </div>
+                          <Button size="sm" className=""
+                            onClick={() => openDeanDetail(enr)}>
+                            <Eye className="h-3.5 w-3.5 mr-1" /> Review
                           </Button>
                         </div>
                       </div>
@@ -1154,6 +1265,184 @@ export default function DeanDashboard({ onLogout }: DeanDashboardProps) {
             </div>
           </ScrollArea>
         </Card>
+
+        {/* Enrollment Detail Dialog */}
+        <Dialog open={deanDetailOpen} onOpenChange={setDeanDetailOpen}>
+          <DialogContent className="max-w-4xl sm:max-w-4xl flex flex-col" style={{maxHeight: '80vh'}}>
+            <DialogHeader className="shrink-0">
+              <DialogTitle>Enrollment Review</DialogTitle>
+              {selectedDeanEnrollment && (
+                <DialogDescription>
+                  {selectedDeanEnrollment.first_name} {selectedDeanEnrollment.last_name} — {selectedDeanEnrollment.course} Year {selectedDeanEnrollment.year_level} • {selectedDeanEnrollment.semester} Sem {selectedDeanEnrollment.school_year}
+                </DialogDescription>
+              )}
+            </DialogHeader>
+
+            <div className="overflow-y-auto flex-1 pr-1">
+            {!deanDetails ? (
+              <div className="flex items-center justify-center py-16"><Loader2 className="h-8 w-8 animate-spin text-blue-500" /></div>
+            ) : (
+              <div className="grid grid-cols-5 gap-6 mt-2">
+                {/* Left: Subjects + Documents */}
+                <div className="col-span-2 space-y-4">
+                  <div>
+                    <h4 className="font-bold text-sm flex items-center gap-2 mb-2">
+                      <ClipboardCheck className="h-4 w-4 text-emerald-600" /> Assigned Subjects
+                    </h4>
+                    {(!deanDetails.subjects || deanDetails.subjects.length === 0) ? (
+                      <p className="text-xs text-slate-500 italic">No subjects assigned.</p>
+                    ) : (
+                      <div className="space-y-2">
+                        {deanDetails.subjects.map((s: any) => (
+                          <div key={s.id} className="p-2.5 border rounded-lg bg-slate-50 text-xs">
+                            <p className="font-bold">{s.subject_code}</p>
+                            <p className="text-slate-500">{s.subject_name} • {s.units} units</p>
+                          </div>
+                        ))}
+                        <p className="text-right text-xs font-semibold text-slate-500">
+                          Total Units: {deanDetails.subjects.reduce((sum: number, s: any) => sum + (s.units || 0), 0)}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Documents */}
+                  <div>
+                    <h4 className="font-bold text-sm flex items-center gap-2 mb-2">
+                      <FileText className="h-4 w-4 text-blue-600" /> Documents
+                    </h4>
+                    {deanDocuments.length === 0 ? (
+                      <p className="text-xs text-slate-500 italic">No documents uploaded.</p>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {deanDocuments.map((doc: any) => (
+                          <div key={doc.id} className="flex items-center justify-between p-2 border rounded-lg bg-white text-xs">
+                            <span className="truncate flex-1 text-slate-700">{doc.document_type || doc.file_name}</span>
+                            <button onClick={() => handleDeanDownloadDocument(doc.id)}
+                              className="ml-2 shrink-0 text-blue-600 hover:text-blue-800">
+                              <Download className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Right: Assessment Breakdown (editable) */}
+                <div className="col-span-3 space-y-4">
+                  {selectedDeanEnrollment?.scholarship_type && selectedDeanEnrollment.scholarship_type !== 'None' && (
+                    <div className="p-3 bg-indigo-50 rounded-xl border border-indigo-200">
+                      <p className="text-xs font-bold text-indigo-700 mb-2">🎓 {selectedDeanEnrollment.scholarship_type}</p>
+                      <p className="text-[11px] text-slate-500 mb-2">Select coverage to apply deduction:</p>
+                      <div className="grid grid-cols-1 gap-1.5">
+                        {(SCHOLARSHIP_DEFINITIONS[selectedDeanEnrollment.scholarship_type]?.coverage || []).map((c: string) => (
+                          <button key={c} type="button"
+                            onClick={() => setDeanFeeForm(f => ({ ...f, scholarship_coverage: c }))}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-bold text-left border-2 transition-all ${
+                              deanFeeForm.scholarship_coverage === c
+                                ? 'bg-indigo-100 text-slate-900 border-indigo-500'
+                                : 'bg-white text-slate-700 border-slate-200 hover:border-indigo-300'
+                            }`}>{c}</button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div><Label className="text-xs">Tuition</Label>
+                      <Input type="number" value={deanFeeForm.tuition} onChange={e => setDeanFeeForm(f => ({ ...f, tuition: Number(e.target.value) }))} />
+                    </div>
+                    <div><Label className="text-xs">Registration</Label>
+                      <Input type="number" value={deanFeeForm.registration} onChange={e => setDeanFeeForm(f => ({ ...f, registration: Number(e.target.value) }))} />
+                    </div>
+                    <div><Label className="text-xs">Library</Label>
+                      <Input type="number" value={deanFeeForm.library} onChange={e => setDeanFeeForm(f => ({ ...f, library: Number(e.target.value) }))} />
+                    </div>
+                    <div><Label className="text-xs">Lab</Label>
+                      <Input type="number" value={deanFeeForm.lab} onChange={e => setDeanFeeForm(f => ({ ...f, lab: Number(e.target.value) }))} />
+                    </div>
+                    <div><Label className="text-xs">ID Fee</Label>
+                      <Input type="number" value={deanFeeForm.id_fee} onChange={e => setDeanFeeForm(f => ({ ...f, id_fee: Number(e.target.value) }))} />
+                    </div>
+                    <div><Label className="text-xs">Others</Label>
+                      <Input type="number" value={deanFeeForm.others} onChange={e => setDeanFeeForm(f => ({ ...f, others: Number(e.target.value) }))} />
+                    </div>
+                  </div>
+
+                  <div><Label className="text-xs">Remarks</Label>
+                    <Input value={deanFeeForm.remarks} onChange={e => setDeanFeeForm(f => ({ ...f, remarks: e.target.value }))} placeholder="Notes..." />
+                  </div>
+
+                  {/* Breakdown summary */}
+                  <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 text-sm space-y-2">
+                    {(() => {
+                      const totalUnits = deanDetails.subjects?.reduce((sum: number, s: any) => sum + (s.units || 0), 0) || 0;
+                      const perUnit = 700;
+                      return totalUnits > 0 ? (
+                        <div className="flex justify-between text-slate-600">
+                          <span>Tuition ({totalUnits} units × ₱{perUnit.toLocaleString()}/unit):</span>
+                          <span>₱{deanFeeForm.tuition.toLocaleString()}.00</span>
+                        </div>
+                      ) : null;
+                    })()}
+                    {deanFeeForm.scholarship_coverage && (
+                      <div className="flex justify-between text-emerald-600 font-semibold bg-emerald-50 px-3 py-1.5 rounded-lg border border-emerald-100">
+                        <span>Scholarship Deduction:</span>
+                        <span>- ₱{getDeanTuitionDeduction(deanFeeForm.scholarship_coverage, deanFeeForm.tuition).toLocaleString()}.00</span>
+                      </div>
+                    )}
+                    <div className="flex justify-between text-slate-500">
+                      <span>Misc Fees:</span>
+                      <span>₱{(deanFeeForm.registration + deanFeeForm.library + deanFeeForm.lab + deanFeeForm.id_fee + deanFeeForm.others).toLocaleString()}.00</span>
+                    </div>
+                    <div className="h-px bg-slate-200" />
+                    <div className="flex justify-between font-bold text-slate-900 pt-1">
+                      <span>Total Assessment:</span>
+                      <span className="text-xl text-indigo-600 font-mono">
+                        ₱{(deanFeeForm.tuition - getDeanTuitionDeduction(deanFeeForm.scholarship_coverage, deanFeeForm.tuition) + deanFeeForm.registration + deanFeeForm.library + deanFeeForm.lab + deanFeeForm.id_fee + deanFeeForm.others).toLocaleString()}.00
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+            </div>
+
+            {/* Action buttons — always visible at bottom */}
+            <div className="shrink-0 flex gap-2 justify-end pt-3 border-t mt-2">
+              <Button variant="outline" className="text-red-600 border-red-200 hover:bg-red-50"
+                onClick={() => setDeanRejectOpen(true)} disabled={deanActionLoading}>
+                <XCircle className="h-4 w-4 mr-1" /> Decline
+              </Button>
+              <Button className=""
+                onClick={handleDeanApprove} disabled={deanActionLoading}>
+                {deanActionLoading ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : <CheckCircle className="h-4 w-4 mr-1" />}
+                Approve & Forward to Student
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+
+        {/* Reject Confirmation */}
+        <AlertDialog open={deanRejectOpen} onOpenChange={setDeanRejectOpen}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Return to Registrar?</AlertDialogTitle>
+              <AlertDialogDescription>This will send the enrollment back to the registrar for re-assessment.</AlertDialogDescription>
+            </AlertDialogHeader>
+            <div className="my-2">
+              <Label className="text-xs">Reason / Remarks</Label>
+              <Input value={deanRejectRemarks} onChange={e => setDeanRejectRemarks(e.target.value)} placeholder="State reason for returning..." />
+            </div>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction className="bg-red-600 hover:bg-red-700" onClick={handleDeanReject} disabled={deanActionLoading}>
+                {deanActionLoading ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : null} Return to Registrar
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </div>
     );
   };
